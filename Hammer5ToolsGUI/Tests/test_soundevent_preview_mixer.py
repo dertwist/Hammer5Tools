@@ -44,3 +44,9 @@ def test_stereo_gains_pan_left_for_sources_on_positive_y():
 
     assert left > 0.99 and right < 0.01
     assert stereo_gains(0.5, None, (0, 0, 0)) == (0.5, 0.5)
+
+
+def test_fft_sizes_are_5_smooth():
+    from gui.editors.soundevent_editor.preview.mixer import _smooth
+
+    assert [_smooth(value) for value in (1, 7, 11, 97, 1000, 1025)] == [1, 8, 12, 100, 1000, 1080]

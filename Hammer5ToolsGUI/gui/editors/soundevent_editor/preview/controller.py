@@ -210,6 +210,7 @@ class PreviewController(QObject):
                             loop_end=round(sound.loop_end * scale),
                         )
                     self._sounds[path] = sound
+                    self.peaks(path)  # off the GUI thread; the first paint would otherwise compute it
                 except Exception as error:
                     logger.warning("Cannot decode %s: %s", path, error)
                     self._sounds[path] = None

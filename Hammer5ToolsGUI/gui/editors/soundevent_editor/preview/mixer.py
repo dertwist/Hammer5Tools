@@ -43,6 +43,22 @@ class Voice:
     node: int = -1
 
 
+def _smooth(value: int) -> int:
+    """Smallest 2^a * 3^b * 5^c >= value."""
+    best = 1 << max(value - 1, 0).bit_length()
+    power5 = 1
+    while power5 < best:
+        power35 = power5
+        while power35 < best:
+            candidate = power35
+            while candidate < value:
+                candidate *= 2
+            best = min(best, candidate)
+            power35 *= 3
+        power5 *= 5
+    return best
+
+
 def resample(samples: numpy.ndarray, rate: int, target: int) -> numpy.ndarray:
     """Band-limited FFT resampling of a whole decoded sound to the output rate."""
     if rate == target or len(samples) == 0:
@@ -50,7 +66,7 @@ def resample(samples: numpy.ndarray, rate: int, target: int) -> numpy.ndarray:
     # Silence tail so the circular FFT does not bleed the end into the start; padded to a whole number of
     # rate/gcd blocks so the output length is exact and the ratio does not drift.
     block = rate // math.gcd(rate, target)
-    padded = -(-(len(samples) + 4096) // block) * block
+    padded = _smooth(-(-(len(samples) + 4096) // block)) * block  # 5-smooth block count keeps both FFT sizes fast
     length = padded * target // rate
     spectrum = numpy.fft.rfft(samples, n=padded, axis=0)
     out = numpy.fft.irfft(spectrum, n=length, axis=0) * (length / padded)
