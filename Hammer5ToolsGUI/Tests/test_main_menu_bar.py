@@ -140,3 +140,30 @@ def test_editor_shortcuts_keep_working_once_their_menu_bar_is_hidden():
     assert page.findChildren(QMenuBar)[0].isHidden()
     assert fired == [True]
     window.close()
+
+
+def _built_menu(editor):
+    stub = _window_with_editor(editor)
+    window = QMainWindow()
+    window.ui, window.editor, window._editor_slots = stub.ui, stub.editor, stub._editor_slots
+    window.open_preferences_dialog = window.exit_application = lambda: None
+    bar = menu_bar.build_menu_bar(window)
+    # Not QAction.menu(): it hands the menu to Python, which deletes it.
+    editor_menu = next(m for m in bar.findChildren(QMenu) if m.title() == "E&ditor")
+    editor_menu.aboutToShow.emit()
+    return bar, [a.text() for a in editor_menu.actions() if not a.isSeparator()]
+
+
+def test_menu_bar_has_only_file_and_editor():
+    bar, _texts = _built_menu(SimpleNamespace(undo_stack=None))
+
+    assert [a.text() for a in bar.actions()] == ["&File", "E&ditor"]
+
+
+def test_undo_and_redo_appear_in_editor_only_for_editors_with_history():
+    stack = QUndoStack()
+    _bar, with_history = _built_menu(SimpleNamespace(undo_stack=stack))
+    _bar2, without = _built_menu(SimpleNamespace(undo_stack=None))
+
+    assert with_history[:2] == ["Undo", "Redo"]
+    assert without == ["No actions for this editor"]

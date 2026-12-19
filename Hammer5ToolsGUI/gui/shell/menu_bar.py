@@ -1,4 +1,4 @@
-"""The main window's menu bar: File, Edit, Editor, Tools and Help.
+"""The main window's menu bar: File and Editor.
 
 The bar is fixed; only Editor follows the active tab. Editors keep building their
 own menu bars, which are hidden here; Editor borrows those menus instead of copying
@@ -13,12 +13,10 @@ refilled whenever the active tab, document or focus changes, not only when opene
 from __future__ import annotations
 
 import os
-import webbrowser
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMenuBar, QWidget
-
-GITHUB_URL = "https://github.com/dertwist/Hammer5Tools"
 
 OPENERS = {
     ".vsmart": "open_file_in_smartprop",
@@ -39,48 +37,27 @@ def build_menu_bar(window) -> QMenuBar:
     file_menu.addSeparator()
     file_menu.addAction("Exit", window.exit_application)
 
-    edit_menu = bar.addMenu("&Edit")
-    undo = edit_menu.addAction("Undo")
-    redo = edit_menu.addAction("Redo")
+    editor_menu = bar.addMenu("E&ditor")
+    # Parented to the bar, not the menu: refilling the menu deletes the actions it owns.
+    undo = QAction("Undo", bar)
+    redo = QAction("Redo", bar)
+    separator = QAction(bar)
+    separator.setSeparator(True)
     undo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.undo()))
     redo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.redo()))
-    edit_menu.addSeparator()
-    edit_menu.addAction("Settings...", window.open_preferences_dialog)
-    edit_menu.aboutToShow.connect(lambda: _refresh_undo(window, undo, redo))
-
-
-    editor_menu = bar.addMenu("E&ditor")
 
     def refresh_editor_menu(*_args) -> None:
         # Refilling while a menu is open would close the submenu under the cursor.
         if QApplication.activePopupWidget() is None:
-            fill_editor_menu(editor_menu, current_page(window))
+            history = (undo, redo, separator) if _undo_stack(window) is not None else ()
+            fill_editor_menu(editor_menu, current_page(window), history)
 
     editor_menu.aboutToShow.connect(refresh_editor_menu)
+    editor_menu.aboutToShow.connect(lambda: _refresh_undo(window, undo, redo))
     # Deferred: a tab's editor is built by an earlier currentChanged slot.
     window.ui.MainWindowTools_tabs.currentChanged.connect(lambda _index: QTimer.singleShot(0, refresh_editor_menu))
     QApplication.instance().focusChanged.connect(refresh_editor_menu)
     QTimer.singleShot(0, refresh_editor_menu)
-
-    tools_menu = bar.addMenu("&Tools")
-    tools_menu.addAction("Launch Workshop Tools", window.addon_selector.launch)
-    tools_menu.addSeparator()
-    tools_menu.addAction("Map Builder", window.open_mapbuilder_dialog)
-    tools_menu.addAction("Git Sync", lambda: window.git.sync())
-    tools_menu.addSeparator()
-    for label, slot in window.utility_actions():
-        if label is None:
-            tools_menu.addSeparator()
-        else:
-            tools_menu.addAction(label, slot)
-
-
-    help_menu = bar.addMenu("&Help")
-    help_menu.addAction("Check for updates...", window.trigger_update_check)
-    help_menu.addAction("Documentation and guides...", window.open_about)
-    help_menu.addSeparator()
-    help_menu.addAction("Discord community", window.open_discord)
-    help_menu.addAction("GitHub repository", lambda: webbrowser.open(GITHUB_URL))
 
     return bar
 
@@ -98,12 +75,13 @@ def current_editor(window):
     return None
 
 
-def fill_editor_menu(menu: QMenu, page: QWidget | None) -> None:
+def fill_editor_menu(menu: QMenu, page: QWidget | None, leading=()) -> None:
     """Hide the menu bars embedded in ``page`` and show the active one's menus as submenus.
 
     The active bar is the one whose owner (an editor, or one SmartProp document) is shown.
+    ``leading`` actions (Undo, Redo, a separator) go first.
     """
-    wanted = []
+    wanted = list(leading)
     for bar in tab_menu_bars(page):
         bar.hide()
         owner = bar.parentWidget()
