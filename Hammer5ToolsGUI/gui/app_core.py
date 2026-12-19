@@ -66,6 +66,7 @@ from gui.forms.quick_create.main import QuickCreateDialog
 from gui.widgets import UnsavedFilesDialog, exception_handler
 from gui.shell.addon_selector import AddonSelector, PLACEHOLDERS as ADDON_PLACEHOLDERS
 from gui.shell.editors import EditorSlot, collect_unsaved, register_builders, teardown
+from gui.shell.modal_owner import install_modal_owner
 from gui.shell.title_bar import install_title_bar
 from gui.shell.tab_scroll import scroll_tabs_on_wheel
 from gui.shell.quick_actions import QuickActions
@@ -165,6 +166,7 @@ class MainWindow(QMainWindow):
         self.setup_buttons()
         if sys.platform == "win32":
             install_title_bar(self)
+        install_modal_owner(QApplication.instance(), self)
         scroll_tabs_on_wheel(self.ui.MainWindowTools_tabs.tabBar())
         self.current_tab(False)
 
