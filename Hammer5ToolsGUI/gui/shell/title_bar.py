@@ -97,7 +97,7 @@ class _CornerAlign(QObject):
 
     def eventFilter(self, watched, event):
         if event.type() in (QEvent.Move, QEvent.Resize):
-            top, height = self.bar.y(), self.bar.height()
+            top, height = self.bar.y(), self.bar.height() - 1  # leave the pane's top border line visible
             for corner in self.corners:
                 if corner.y() != top or corner.height() != height:
                     corner.setGeometry(corner.x(), top, corner.width(), height)
