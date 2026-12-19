@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Optional
@@ -11,6 +12,9 @@ from typing import Optional
 class CoreBridgeError(RuntimeError):
     """Raised when the Hammer5Tools Core contract cannot be loaded or invoked."""
 
+
+
+log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CoreStatus:

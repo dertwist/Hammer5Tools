@@ -1,4 +1,5 @@
 from gui.widgets.property_methods import QDrag
+import logging
 import os
 import time
 from PySide6.QtWidgets import (
@@ -13,6 +14,8 @@ from gui.common import SoundEventEditor_path
 from gui.widgets import exception_handler
 from core.bridge.core import CoreBridge
 from gui.editors.soundevent_editor.thread_parking import park
+
+log = logging.getLogger(__name__)
 
 # pak01_dir.vpk is global CS2 content, identical for every addon. Scan it once
 # and reuse the result so switching addons neither re-walks ~130k VPK entries
@@ -62,6 +65,7 @@ class VPKLoaderThread(QThread):
 
 class VSNDDecodeThread(QThread):
     decoded = Signal(int, object, str)
+    failed = Signal(int, str)
 
     def __init__(self, pak_path: str, internal_path: str, generation: int = 0, parent=None):
         super().__init__(parent)
@@ -82,8 +86,10 @@ class VSNDDecodeThread(QThread):
                 return
             if result is not None and result.format in ('wav', 'mp3'):
                 self.decoded.emit(self.generation, result.data, result.format)
-        except Exception:
-            pass
+            else:
+                self.failed.emit(self.generation, f"Could not read {self.internal_path}")
+        except Exception as error:
+            self.failed.emit(self.generation, f"Could not read {self.internal_path}: {error}")
 
 
 class InternalSoundFileExplorer(QTreeWidget):
@@ -167,6 +173,14 @@ class InternalSoundFileExplorer(QTreeWidget):
             return
         self.play_audio_data.emit(data, fmt)
 
+    def _on_decode_failed(self, generation: int, message: str) -> None:
+        if generation != self._decode_generation:
+            return
+        log.warning(message)
+        window = self.window()
+        if hasattr(window, "statusBar"):
+            window.statusBar().showMessage(message, 8000)
+
     def play_audio_file(self, path):
         cs2_path = get_cs2_path()
         if not cs2_path:
@@ -182,6 +196,7 @@ class InternalSoundFileExplorer(QTreeWidget):
         thread = park(VSNDDecodeThread(pak1, internal_audiopath, generation=gen))
         self._decode_thread = thread
         thread.decoded.connect(self._on_decoded)
+        thread.failed.connect(self._on_decode_failed)
         thread.start()
 
     #  Path helpers

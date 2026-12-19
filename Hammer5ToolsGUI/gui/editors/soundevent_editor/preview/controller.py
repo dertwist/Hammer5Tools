@@ -197,6 +197,7 @@ class PreviewController(QObject):
 
             self._session = CoreBridge.instance().create_sound_preview_session(**_session_paths())
         schedule = self._session.schedule(request)
+        unreadable = []
         for instance in schedule["instances"]:
             path = instance["file"]
             if path not in self._sounds:
@@ -214,6 +215,9 @@ class PreviewController(QObject):
                 except Exception as error:
                     logger.warning("Cannot decode %s: %s", path, error)
                     self._sounds[path] = None
+            if self._sounds.get(path) is None and path not in unreadable:
+                unreadable.append(path)
+        schedule["unreadable"] = unreadable
         return schedule
 
     def _on_done(self, generation: int, result) -> None:
@@ -300,6 +304,9 @@ class PreviewController(QObject):
         missing = schedule.get("missing", [])
         if missing:
             notes.insert(0, f"{len(missing)} sound file(s) not found: {', '.join(missing[:3])}")
+        unreadable = [path for path in schedule.get("unreadable", []) if path not in missing]
+        if unreadable:
+            notes.insert(0, f"{len(unreadable)} sound file(s) could not be read: {', '.join(unreadable[:3])}")
         approximate = [node["event"] for node in schedule["nodes"] if node.get("approximate")]
         if approximate:
             notes.append(f"Approximate preview for non-csgo_mega type: {', '.join(approximate[:3])}")
