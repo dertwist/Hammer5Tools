@@ -13,10 +13,12 @@ using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor;
 using ValveResourceFormat.Renderer.Editor.Entities;
+using ValveResourceFormat.Renderer.Editor.Helpers;
 using ValveResourceFormat.Renderer.Editor.Picking;
 using ValveResourceFormat.Renderer.Editor.Selection;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.Materials;
+using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Utils;
@@ -105,6 +107,7 @@ internal sealed partial class MapViewerRenderer : IDisposable
     private int total;
     private MapViewerShading? shading;
     private HashSet<Guid> selected = [];
+    private HashSet<Guid> hidden = [];
 
     /// <summary>Creates the renderer; an OpenGL 4.6 core context must be current on the calling thread.</summary>
     /// <param name="gameDirectory">The CS2 <c>game</c> directory to mount.</param>
@@ -131,7 +134,6 @@ internal sealed partial class MapViewerRenderer : IDisposable
             renderer.MainFramebuffer = hdr;
             renderer.Scene.Initialize();
             renderer.Settings.EnableOcclusionCulling = false;
-            renderer.Settings.FogEnabled = false;
             renderer.Postprocess.Load(0);
             renderer.Initialize();
             renderer.LoadRendererResources();
@@ -200,6 +202,27 @@ internal sealed partial class MapViewerRenderer : IDisposable
         ApplySelection();
     }
 
+    /// <summary>Hides the nodes owned by <paramref name="ids"/>, replacing the previous hidden set.</summary>
+    public void Hide(IEnumerable<Guid> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        hidden = [.. ids];
+        ApplyVisibility();
+    }
+
+    private void ApplyVisibility()
+    {
+        var tools = toolNodes.ToHashSet();
+        foreach (var (owner, nodes) in nodesByOwner)
+        {
+            var shown = !hidden.Contains(owner);
+            foreach (var node in nodes)
+            {
+                node.Visible = shown && (toolsShown || !tools.Contains(node));
+            }
+        }
+    }
+
     private void ApplySelection()
     {
         selection.Clear();
@@ -249,21 +272,25 @@ internal sealed partial class MapViewerRenderer : IDisposable
         }
 
         var models = new Dictionary<string, Model?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var placement in scene.Models)
+        Model? LoadModel(string name)
         {
-            if (!models.TryGetValue(placement.Model, out var model))
+            if (!models.TryGetValue(name, out var model))
             {
-                var resource = placement.Model.EndsWith("_c", StringComparison.OrdinalIgnoreCase)
-                    ? files.LoadFile(placement.Model) : files.LoadFileCompiled(placement.Model);
+                var resource = name.EndsWith("_c", StringComparison.OrdinalIgnoreCase) ? files.LoadFile(name) : files.LoadFileCompiled(name);
                 if (resource is not null)
                 {
                     resources.Add(resource);
                 }
 
-                models[placement.Model] = model = resource?.DataBlock as Model;
+                models[name] = model = resource?.DataBlock as Model;
             }
 
-            if (model is not null)
+            return model;
+        }
+
+        foreach (var placement in scene.Models)
+        {
+            if (LoadModel(placement.Model) is { } model)
             {
                 Add(placement.Owner, new ModelSceneNode(renderer.Scene, model, placement.MaterialGroup, isWorldPreview: true)
                 {
@@ -278,6 +305,49 @@ internal sealed partial class MapViewerRenderer : IDisposable
 
             yield return ++loaded;
         }
+
+        // Entities go through VRF's Hammer helpers, which place editor models, realtime light previews, the sky,
+        // fog, tonemapping and icons from the entity's keyvalues and its FGD class.
+        var lump = new EntityLump { Resource = null! };
+        var entities = new List<MapViewerEntity>(scene.Entities.Count);
+        foreach (var source in scene.Entities)
+        {
+            entities.Add(new MapViewerEntity(renderer.Scene, source, lump, toolVisuals.Classes.FindClass(source.ClassName), entities,
+                (owner, node) => Add(owner, node, dynamic: true)));
+        }
+
+        foreach (var entity in entities)
+        {
+            try
+            {
+                entity.Helpers = EntityHelperFactory.CreateHelpers(entity);
+                foreach (var helper in entity.Helpers)
+                {
+                    helper.AddToScene();
+                }
+
+                // A class whose FGD declares no model helper still draws the model it names, as the game would.
+                if (!entity.Helpers.Any(helper => helper is ModelHelper)
+                    && entity.KeyValues.GetStringProperty("model") is { Length: > 0 } name && LoadModel(name) is { } model)
+                {
+                    entity.AddNode(new ModelSceneNode(renderer.Scene, model, null, isWorldPreview: true), followsEntity: true);
+                }
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                log.Warn($"{entity.Classname}: {error.Message}");
+                AddMarker(entity.Owner, entity.Transform.Translation);
+            }
+
+            yield return ++loaded;
+        }
+
+        foreach (var helper in entities.SelectMany(entity => entity.Helpers))
+        {
+            helper.Link();
+        }
+
+        renderer.Scene.LightingInfo.StoreLights([.. renderer.Scene.AllNodes.OfType<SceneLight>()]);
 
         foreach (var marker in scene.Markers)
         {
@@ -295,6 +365,7 @@ internal sealed partial class MapViewerRenderer : IDisposable
         }
 
         renderer.Scene.Initialize();
+        ApplyVisibility();
         ApplySelection();
     }
 
@@ -310,9 +381,9 @@ internal sealed partial class MapViewerRenderer : IDisposable
         Add(owner, node);
     }
 
-    private void Add(Guid owner, SceneNode node)
+    private void Add(Guid owner, SceneNode node, bool dynamic = false)
     {
-        renderer.Scene.Add(node, false);
+        renderer.Scene.Add(node, dynamic);
         if (!nodesByOwner.TryGetValue(owner, out var list))
         {
             nodesByOwner[owner] = list = [];
@@ -371,7 +442,8 @@ internal sealed partial class MapViewerRenderer : IDisposable
             picker.Request(new PickRequest(Math.Clamp(pick.X, 0, width - 1), Math.Clamp(pick.Y, 0, height - 1), PickIntent.Select));
         }
 
-        // Hammer's viewport grey; the HDR target holds linear colour, so decode the sRGB value first.
+        // Without an env_sky the background stays Hammer's viewport grey; the HDR target holds linear colour, so
+        // decode the sRGB value first. A map's sky is the scene's own and takes precedence over this.
         var background = SrgbToLinear(0.24f);
         hdr.ClearColor = new OpenTK.Mathematics.Color4(background, background, background, 1);
         renderer.Camera.SetViewportSize(width, height);
@@ -383,10 +455,7 @@ internal sealed partial class MapViewerRenderer : IDisposable
         if (toolsShown != frame.ShowToolMaterials)
         {
             toolsShown = frame.ShowToolMaterials;
-            foreach (var node in toolNodes)
-            {
-                node.Visible = toolsShown;
-            }
+            ApplyVisibility();
         }
 
         if (shading != frame.Shading)

@@ -16,6 +16,24 @@ public sealed record ValveMapSceneMesh(
     ImmutableArray<float> TextureCoordinates,
     ImmutableArray<uint> Indices,
     ImmutableArray<ValveMapSceneSubMesh> SubMeshes,
+    Guid Owner = default)
+{
+    /// <summary>Per-vertex tangent and bitangent sign (4 floats each), or empty when the mesh has none.</summary>
+    public ImmutableArray<float> Tangents { get; init; } = [];
+
+    /// <summary>Per-vertex paint blend weights (4 floats each, 0-255), or empty when the mesh is unpainted.</summary>
+    public ImmutableArray<float> VertexPaintBlend { get; init; } = [];
+
+    /// <summary>Per-vertex paint tint (4 floats each, 0-255), or empty when the mesh is unpainted.</summary>
+    public ImmutableArray<float> VertexPaintTint { get; init; } = [];
+}
+
+/// <summary>A point or brush entity: its class, keyvalues and world transform, for editor helpers such as lights.</summary>
+public sealed record ValveMapSceneEntity(
+    string ClassName,
+    ImmutableArray<float> Transform,
+    IReadOnlyDictionary<string, string> Properties,
+    Guid Id,
     Guid Owner = default);
 
 /// <summary>A model placement (prop_static and every other entity carrying a <c>model</c> key).</summary>
@@ -47,4 +65,8 @@ public sealed record ValveMapScene(
     ImmutableArray<ValveMapSceneMesh> Meshes,
     ImmutableArray<ValveMapSceneProp> Props,
     ImmutableArray<ValveMapSceneSmartProp> SmartProps,
-    ImmutableArray<string> Diagnostics);
+    ImmutableArray<string> Diagnostics)
+{
+    /// <summary>Every entity, with or without a model; not part of the binary contract.</summary>
+    public ImmutableArray<ValveMapSceneEntity> Entities { get; init; } = [];
+}

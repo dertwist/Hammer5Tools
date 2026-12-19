@@ -70,7 +70,17 @@ public sealed class ValveMapSceneReaderTests
             Assert.Equal("example", smart.Label);
 
             Assert.Equal(brush.Id, Assert.Single(map.Meshes).Owner);
-            Assert.Equal(prop.Id, Assert.Single(map.Models).Owner);
+            // Entities, prop_static included, are drawn by VRF's editor helpers from their keyvalues.
+            var entity = Assert.Single(map.Entities);
+            Assert.Equal(prop.Id, entity.Owner);
+            Assert.Equal("prop_static", entity.ClassName);
+            Assert.Empty(map.Models);
+
+            // prop_static, the brush and the SmartProp are all Hammer's "World" auto vis group.
+            var world = Assert.Single(map.VisibilityGroups);
+            Assert.Equal("World", world.Name);
+            Assert.Equal(3, world.Count);
+            Assert.Contains(prop.Id, world.Ids);
             // The .vsmart is missing, so the SmartProp is drawn as a pickable box and reported.
             Assert.Equal(smart.Id, Assert.Single(map.Markers).Owner);
             Assert.Contains(map.Diagnostics, message => message.Contains("smartprops/example.vsmart", StringComparison.Ordinal));
@@ -80,7 +90,7 @@ public sealed class ValveMapSceneReaderTests
             var prefab = Assert.Single(host.Outline.Children);
             Assert.Equal("target", prefab.Label);
             Assert.All(host.Meshes, mesh => Assert.Equal(prefab.Id, mesh.Owner));
-            Assert.All(host.Models, model => Assert.Equal(prefab.Id, model.Owner));
+            Assert.All(host.Entities, entity => Assert.Equal(prefab.Id, entity.Owner));
             Assert.Equal(new Vector3(200, 0, 32), host.Meshes[0].Minimum);
         }
         finally

@@ -22,6 +22,15 @@ internal sealed class MapViewerLog : ILogger
         return drained;
     }
 
+    /// <summary>Queues a warning of the viewer's own.</summary>
+    public void Warn(string text)
+    {
+        if (messages.Count < Capacity)
+        {
+            messages.Enqueue($"{LogLevel.Warning}: {text}");
+        }
+    }
+
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
 

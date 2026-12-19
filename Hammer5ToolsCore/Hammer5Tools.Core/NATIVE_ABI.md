@@ -42,7 +42,10 @@ The map viewer adds additive UTF-8 JSON request / JSON response exports
 (`path`) reads and flattens a source VMAP without OpenGL, so it may run on a
 worker thread, and returns a `scene` handle, the `outline` node tree (`id`,
 `class`, `label`, optional `entityClass`, `targetName`, `hidden`, `origin`,
-`properties`, `children`), framing `bounds`, item counts and `diagnostics`.
+`properties`, `children`), framing `bounds`, item counts, Hammer's auto
+`visibilityGroups` and the map's `selectionSets` (each `name`, `count`, `ids`
+with everything inside the objects, `children`), the `hidden` ids the map was
+saved with, and `diagnostics`.
 `h5t_viewer_release_scene_json` frees a scene that will not be shown. The other
 exports need the caller's OpenGL 4.6 core context current on the calling
 thread: `h5t_viewer_create_json` (`gameDirectory`, optional `addon`) returns a
@@ -53,5 +56,7 @@ the viewer; `h5t_viewer_render_json` (`viewer`, `framebuffer`, `width`,
 part of the scene, draws a frame into the framebuffer and returns `loaded`,
 `total`, `picks` (outline ids, `null` for empty space; a pick resolves a frame
 or more after its request) and renderer `messages`; `h5t_viewer_select_json`
-(`viewer`, `ids`) outlines what those nodes draw; `h5t_viewer_destroy_json`
+(`viewer`, `ids`) outlines what those nodes draw; `h5t_viewer_hide_json`
+(`viewer`, `ids`) hides what they draw, replacing the previous hidden set;
+`h5t_viewer_destroy_json`
 releases the viewer.

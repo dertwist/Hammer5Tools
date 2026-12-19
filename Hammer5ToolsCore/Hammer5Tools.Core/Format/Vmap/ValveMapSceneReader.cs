@@ -19,6 +19,7 @@ public sealed class ValveMapSceneReader
     private readonly List<ValveMapSceneMesh> meshes = [];
     private readonly List<ValveMapSceneProp> props = [];
     private readonly List<ValveMapSceneSmartProp> smartProps = [];
+    private readonly List<ValveMapSceneEntity> entities = [];
     private readonly List<string> diagnostics = [];
 
     /// <summary>Prefab files currently on the expansion stack, so a self-reference cannot recurse.</summary>
@@ -42,7 +43,7 @@ public sealed class ValveMapSceneReader
 
         ancestors.Clear();
         Visit(document.World, Matrix4x4.Identity, document.Path, 0);
-        return new ValveMapScene(document.Path, [.. meshes], [.. props], [.. smartProps], [.. diagnostics]);
+        return new ValveMapScene(document.Path, [.. meshes], [.. props], [.. smartProps], [.. diagnostics]) { Entities = [.. entities] };
     }
 
     private void Visit(Element node, Matrix4x4 parentTransform, string mapPath, int depth)
@@ -187,6 +188,17 @@ public sealed class ValveMapSceneReader
             return;
         }
 
+        var keyValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in properties)
+        {
+            if (value is string text)
+            {
+                keyValues[key] = text;
+            }
+        }
+
+        entities.Add(new ValveMapSceneEntity(Scalar<string>(properties, "classname") ?? "", Flatten(transform), keyValues, node.ID, owner));
+
         var model = Scalar<string>(properties, "model");
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -266,6 +278,9 @@ public sealed class ValveMapSceneReader
 
         var texcoords = StreamData(meshData, "faceVertexData", "texcoord") as Vector2Array;
         var normals = StreamData(meshData, "faceVertexData", "normal") as Vector3Array;
+        var tangents = StreamData(meshData, "faceVertexData", "tangent") as Vector4Array;
+        var paintBlend = StreamData(meshData, "vertexData", "VertexPaintBlendParams") as Vector4Array;
+        var paintTint = StreamData(meshData, "vertexData", "VertexPaintTintColor") as Vector4Array;
         var faceDataIndices = Value(meshData, "faceDataIndices") as IntArray;
         var materialIndices = StreamData(meshData, "faceData", "materialindex") as IntArray;
         var materials = Value(meshData, "materials") as StringArray;
@@ -275,6 +290,9 @@ public sealed class ValveMapSceneReader
         var vertices = new List<Vector3>();
         var vertexNormals = new List<Vector3>();
         var vertexTexcoords = new List<Vector2>();
+        var vertexTangents = new List<Vector4>();
+        var vertexBlend = new List<Vector4>();
+        var vertexTint = new List<Vector4>();
         var trianglesByMaterial = new Dictionary<string, List<uint>>(StringComparer.Ordinal);
 
         var loop = new List<int>();
@@ -315,6 +333,20 @@ public sealed class ValveMapSceneReader
                 vertexNormals.Add(normals is not null && corner >= 0 && corner < normals.Count
                     ? Vector3.TransformNormal(normals[corner], transform)
                     : Vector3.Zero);
+                if (tangents is not null && corner >= 0 && corner < tangents.Count)
+                {
+                    var tangent = tangents[corner];
+                    var direction = Vector3.TransformNormal(new Vector3(tangent.X, tangent.Y, tangent.Z), transform);
+                    vertexTangents.Add(new Vector4(direction.LengthSquared() > 1e-12f ? Vector3.Normalize(direction) : Vector3.UnitX, tangent.W));
+                }
+                else
+                {
+                    vertexTangents.Add(new Vector4(Vector3.UnitX, 1));
+                }
+
+                var data = vertexDataIndices[vertex];
+                vertexBlend.Add(paintBlend is not null && data >= 0 && data < paintBlend.Count ? paintBlend[data] : new Vector4(0, 0, 0, 255));
+                vertexTint.Add(paintTint is not null && data >= 0 && data < paintTint.Count ? paintTint[data] : new Vector4(255));
             }
 
             // Hammer writes zeroed normals for some corners; Newell's method over the
@@ -348,7 +380,12 @@ public sealed class ValveMapSceneReader
 
         meshes.Add(new ValveMapSceneMesh(
             name, Flatten(vertices), Flatten(vertexNormals), Flatten(vertexTexcoords),
-            [.. indices], [.. subMeshes], owner));
+            [.. indices], [.. subMeshes], owner)
+        {
+            Tangents = tangents is null ? [] : Flatten(vertexTangents),
+            VertexPaintBlend = paintBlend is null ? [] : Flatten(vertexBlend),
+            VertexPaintTint = paintTint is null ? [] : Flatten(vertexTint),
+        });
     }
 
     private static void FillMissingNormals(List<Vector3> vertices, List<Vector3> normals, int offset, int count)
@@ -473,6 +510,16 @@ public sealed class ValveMapSceneReader
             result[index * 3] = values[index].X;
             result[index * 3 + 1] = values[index].Y;
             result[index * 3 + 2] = values[index].Z;
+        }
+        return ImmutableCollectionsMarshal.AsImmutableArray(result);
+    }
+
+    private static ImmutableArray<float> Flatten(List<Vector4> values)
+    {
+        var result = new float[values.Count * 4];
+        for (var index = 0; index < values.Count; index++)
+        {
+            values[index].CopyTo(result, index * 4);
         }
         return ImmutableCollectionsMarshal.AsImmutableArray(result);
     }

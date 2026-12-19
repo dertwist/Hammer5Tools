@@ -12,7 +12,7 @@ namespace Hammer5Tools.Core.Rendering.MapViewer;
 
 /// <summary>The vertex the map viewer uploads for source meshes, in the layout VRF's mesh shaders read.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal readonly struct MapViewerVertex(Vector3 position, Vector3 normal, Vector2 uv)
+internal readonly struct MapViewerVertex(Vector3 position, Vector3 normal, Vector4 tangent, Vector2 uv, Color32 tint, Color32 blend)
 {
     /// <summary>Map-space position.</summary>
     [VertexAttribute(VertexSlot.Position, DXGI_FORMAT.UNKNOWN)]
@@ -22,18 +22,21 @@ internal readonly struct MapViewerVertex(Vector3 position, Vector3 normal, Vecto
     [VertexAttribute(VertexSlot.Normal, DXGI_FORMAT.UNKNOWN)]
     public readonly Vector3 Normal = normal;
 
-    // shortcut: a fixed tangent frame, so normal maps shade slightly off; derive tangents from UVs when it shows.
-    /// <summary>Tangent and bitangent sign.</summary>
+    /// <summary>Tangent and bitangent sign, as Hammer stores them per face corner.</summary>
     [VertexAttribute(VertexSlot.Tangent, DXGI_FORMAT.UNKNOWN)]
-    public readonly Vector4 Tangent = new(1, 0, 0, 1);
+    public readonly Vector4 Tangent = tangent;
 
     /// <summary>Texture coordinates.</summary>
     [VertexAttribute(VertexSlot.TexCoord, DXGI_FORMAT.UNKNOWN)]
     public readonly Vector2 UV = uv;
 
-    /// <summary>Vertex paint blend parameters; unused, as source meshes are drawn unpainted.</summary>
-    [VertexAttribute(VertexSlot.TexCoord4, DXGI_FORMAT.UNKNOWN)]
-    public readonly Color32 VertexPaint = default;
+    /// <summary>Vertex paint tint, which VRF's world shaders read from <c>vCOLOR</c>.</summary>
+    [VertexAttribute(VertexSlot.Color, DXGI_FORMAT.R8G8B8A8_UNORM)]
+    public readonly Color32 Tint = tint;
+
+    /// <summary>Vertex paint layer blend weights, which VRF's layered shaders read from <c>vTEXCOORD4</c>.</summary>
+    [VertexAttribute(VertexSlot.TexCoord4, DXGI_FORMAT.R8G8B8A8_UNORM)]
+    public readonly Color32 Blend = blend;
 
     /// <summary>The layout of this vertex.</summary>
     public static readonly VertexInputLayout InputLayout = VertexInputLayout.FromStruct<MapViewerVertex>();
@@ -72,11 +75,23 @@ internal sealed class MapViewerScene
     /// <summary>Source meshes, one per material.</summary>
     public List<MapViewerMesh> Meshes { get; } = [];
 
-    /// <summary>Entity models and evaluated SmartProp models.</summary>
+    /// <summary>Evaluated SmartProp models.</summary>
     public List<MapViewerModel> Models { get; } = [];
 
-    /// <summary>Nodes drawn as boxes.</summary>
+    /// <summary>Every entity; VRF's editor helpers draw them (models, lights, sky, icons).</summary>
+    public List<ValveMapSceneEntity> Entities { get; } = [];
+
+    /// <summary>SmartProps that evaluated to nothing, drawn as boxes.</summary>
     public List<MapViewerMarker> Markers { get; } = [];
+
+    /// <summary>Hammer's auto visibility groups.</summary>
+    public List<MapViewerGroup> VisibilityGroups { get; } = [];
+
+    /// <summary>The map's selection sets.</summary>
+    public List<MapViewerGroup> SelectionSets { get; } = [];
+
+    /// <summary>Nodes the map was saved with hidden (quick hide), with their contents.</summary>
+    public List<Guid> Hidden { get; } = [];
 
     /// <summary>What could not be read or drawn.</summary>
     public List<string> Diagnostics { get; } = [];
@@ -85,7 +100,7 @@ internal sealed class MapViewerScene
     public (Vector3 Minimum, Vector3 Maximum) Bounds { get; private set; }
 
     /// <summary>The number of items the renderer uploads, for progress.</summary>
-    public int ItemCount => Meshes.Count + Models.Count + Markers.Count;
+    public int ItemCount => Meshes.Count + Models.Count + Entities.Count + Markers.Count;
 
     /// <summary>Reads and flattens <paramref name="path"/>, evaluating its SmartProps.</summary>
     public static MapViewerScene Prepare(string path, CancellationToken cancellationToken = default)
@@ -104,11 +119,7 @@ internal sealed class MapViewerScene
             drawn.Add(mesh.Owner);
         }
 
-        foreach (var prop in flattened.Props)
-        {
-            scene.Models.Add(new MapViewerModel(prop.Owner, prop.Model, ToMatrix(prop.Transform), null, Vector4.One));
-            drawn.Add(prop.Owner);
-        }
+        scene.Entities.AddRange(flattened.Entities);
 
         foreach (var smartProp in flattened.SmartProps)
         {
@@ -120,6 +131,9 @@ internal sealed class MapViewerScene
         }
 
         scene.AddMarkers(scene.Outline, drawn, inPrefab: false);
+        scene.VisibilityGroups.AddRange(MapViewerGroups.AutoVisibility(scene.Outline, scene.Meshes));
+        scene.SelectionSets.AddRange(MapViewerGroups.SelectionSets(document, scene.Outline));
+        scene.Hidden.AddRange(MapViewerGroups.Hidden(document, scene.Outline));
         scene.Bounds = scene.ComputeBounds();
         return scene;
     }
@@ -129,6 +143,9 @@ internal sealed class MapViewerScene
         var positions = mesh.Positions.AsSpan();
         var normals = mesh.Normals.AsSpan();
         var uvs = mesh.TextureCoordinates.AsSpan();
+        var tangents = mesh.Tangents.AsSpan();
+        var tints = mesh.VertexPaintTint.AsSpan();
+        var blends = mesh.VertexPaintBlend.AsSpan();
         foreach (var subMesh in mesh.SubMeshes)
         {
             // Each material becomes its own compact vertex buffer, as VRF draws one material per mesh.
@@ -150,7 +167,8 @@ internal sealed class MapViewerScene
                     var uv = uvs.Length > offset * 2 + 1 ? new Vector2(uvs[offset * 2], uvs[offset * 2 + 1]) : Vector2.Zero;
                     target = (uint)vertices.Count;
                     remap[source] = target;
-                    vertices.Add(new MapViewerVertex(position, normal, uv));
+                    var tangent = tangents.Length > offset * 4 + 3 ? new Vector4(tangents.Slice(offset * 4, 4)) : TangentFor(normal);
+                    vertices.Add(new MapViewerVertex(position, normal, tangent, uv, Paint(tints, offset, Color32.White), Paint(blends, offset, new Color32(0, 0, 0, 255))));
                     minimum = Vector3.Min(minimum, position);
                     maximum = Vector3.Max(maximum, position);
                 }
@@ -163,6 +181,26 @@ internal sealed class MapViewerScene
                 Meshes.Add(new MapViewerMesh(mesh.Owner, mesh.Name, subMesh.Material, [.. vertices], indices, minimum, maximum));
             }
         }
+    }
+
+    /// <summary>Hammer's 0-255 paint channels as a byte color, or <paramref name="fallback"/> for an unpainted mesh.</summary>
+    private static Color32 Paint(ReadOnlySpan<float> values, int offset, Color32 fallback)
+    {
+        if (values.Length <= offset * 4 + 3)
+        {
+            return fallback;
+        }
+
+        static byte Channel(float value) => (byte)Math.Clamp(MathF.Round(value), 0, 255);
+        return new Color32(Channel(values[offset * 4]), Channel(values[offset * 4 + 1]), Channel(values[offset * 4 + 2]), Channel(values[offset * 4 + 3]));
+    }
+
+    /// <summary>Any tangent perpendicular to <paramref name="normal"/>, for meshes saved without tangents.</summary>
+    private static Vector4 TangentFor(Vector3 normal)
+    {
+        var axis = MathF.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+        var tangent = Vector3.Cross(axis, normal);
+        return new Vector4(tangent.LengthSquared() > 1e-12f ? Vector3.Normalize(tangent) : Vector3.UnitX, 1);
     }
 
     private bool AddSmartProp(ValveMapSceneSmartProp smartProp)
@@ -193,9 +231,8 @@ internal sealed class MapViewerScene
 
     private void AddMarkers(ValveMapOutlineNode node, HashSet<Guid> drawn, bool inPrefab)
     {
-        // Entities without a model and SmartProps that evaluated to nothing get a box, so they can be seen and picked.
-        if (!inPrefab && !node.Hidden && node.Origin is { } origin && !drawn.Contains(node.Id)
-            && (node.EntityClass is not null || node.ClassName == "CMapSmartProp"))
+        // SmartProps that evaluated to nothing get a box, so they can be seen and picked; VRF's helpers draw entities.
+        if (!inPrefab && !node.Hidden && node.Origin is { } origin && !drawn.Contains(node.Id) && node.ClassName == "CMapSmartProp")
         {
             Markers.Add(new MapViewerMarker(node.Id, origin));
         }
@@ -217,6 +254,7 @@ internal sealed class MapViewerScene
         // so take the 5th to 95th percentile of item centres on each axis.
         var centres = Meshes.Select(mesh => (mesh.Minimum + mesh.Maximum) / 2)
             .Concat(Models.Select(model => model.Transform.Translation))
+            .Concat(Entities.Select(entity => new Vector3(entity.Transform[12], entity.Transform[13], entity.Transform[14])))
             .Concat(Markers.Select(marker => marker.Origin))
             .ToArray();
         if (centres.Length == 0)
@@ -235,7 +273,7 @@ internal sealed class MapViewerScene
             new Vector3(Percentile(v => v.X, 0.95f), Percentile(v => v.Y, 0.95f), Percentile(v => v.Z, 0.95f)));
     }
 
-    private static Matrix4x4 ToMatrix(IReadOnlyList<float> values) => new(
+    internal static Matrix4x4 ToMatrix(IReadOnlyList<float> values) => new(
         values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7],
         values[8], values[9], values[10], values[11], values[12], values[13], values[14], values[15]);
 }

@@ -25,7 +25,10 @@ internal static unsafe class ViewerApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    /// <summary>Request: {path}. Response: {scene, outline, bounds, counts, diagnostics}. No OpenGL needed.</summary>
+    /// <summary>
+    /// Request: {path}. Response: {scene, outline, bounds, counts, visibilityGroups, selectionSets, hidden, diagnostics}.
+    /// A group is {name, count, ids, children}. No OpenGL needed.
+    /// </summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_viewer_prepare_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int Prepare(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
@@ -50,6 +53,16 @@ internal static unsafe class ViewerApi
                 writer.WriteNumber("meshes", scene.Meshes.Count);
                 writer.WriteNumber("models", scene.Models.Count);
                 writer.WriteNumber("markers", scene.Markers.Count);
+                writer.WriteNumber("entities", scene.Entities.Count);
+                WriteGroups(writer, "visibilityGroups", scene.VisibilityGroups);
+                WriteGroups(writer, "selectionSets", scene.SelectionSets);
+                writer.WriteStartArray("hidden");
+                foreach (var id in scene.Hidden)
+                {
+                    writer.WriteStringValue(id);
+                }
+
+                writer.WriteEndArray();
                 writer.WriteStartArray("diagnostics");
                 foreach (var diagnostic in scene.Diagnostics)
                 {
@@ -162,6 +175,16 @@ internal static unsafe class ViewerApi
             return Write(_ => { });
         });
 
+    /// <summary>Request: {viewer, ids:[id]}. Hides the nodes the ids own, replacing the previous hidden set. Context current.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "h5t_viewer_hide_json", CallConvs = [typeof(CallConvCdecl)])]
+    public static int Hide(byte* request, int requestLength, byte** output, int* outputLength) =>
+        NativeInterop.Invoke(output, outputLength, () =>
+        {
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
+            GetViewer(root).Hide(root.GetProperty("ids").EnumerateArray().Select(id => id.GetGuid()));
+            return Write(_ => { });
+        });
+
     /// <summary>Request: {viewer}. Releases the viewer's GPU objects. Context current.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_viewer_destroy_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int Destroy(byte* request, int requestLength, byte** output, int* outputLength) =>
@@ -219,6 +242,28 @@ internal static unsafe class ViewerApi
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WriteGroups(Utf8JsonWriter writer, string name, IEnumerable<MapViewerGroup> groups)
+    {
+        writer.WriteStartArray(name);
+        foreach (var group in groups)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("name", group.Name);
+            writer.WriteNumber("count", group.Count);
+            writer.WriteStartArray("ids");
+            foreach (var id in group.Ids)
+            {
+                writer.WriteStringValue(id);
+            }
+
+            writer.WriteEndArray();
+            WriteGroups(writer, "children", group.Children);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteVector(Utf8JsonWriter writer, Vector3 value)
