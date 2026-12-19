@@ -12,6 +12,7 @@ from PySide6.QtGui import QGuiApplication
 from gui.settings.common import get_cs2_path, get_addon_dir
 from gui.common import SoundEventEditor_path
 from gui.widgets import exception_handler
+from gui.widgets.common import show_console_message
 from core.bridge.core import CoreBridge
 from gui.editors.soundevent_editor.thread_parking import park
 
@@ -177,9 +178,7 @@ class InternalSoundFileExplorer(QTreeWidget):
         if generation != self._decode_generation:
             return
         log.warning(message)
-        window = self.window()
-        if hasattr(window, "statusBar"):
-            window.statusBar().showMessage(message, 8000)
+        show_console_message(self, message)
 
     def play_audio_file(self, path):
         cs2_path = get_cs2_path()

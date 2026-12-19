@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMainWindow, QSizePolicy, QSpinBox, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
 from gui.editors.soundevent_editor.soundevent_player import play_soundevent, stop_soundevents
+from gui.widgets.common import show_console_message
 
 ICONS = {
     "first": ":/valve_common/icons/tools/common/control_first.png",
@@ -168,12 +169,7 @@ class TransportBar(QWidget):
         self.seed_spin.blockSignals(False)
 
     def _on_message(self, text: str) -> None:
-        # The editor's status line has room for the full diagnostic; the toolbar did not.
-        parent = self.parentWidget()
-        while parent is not None and not isinstance(parent, QMainWindow):
-            parent = parent.parentWidget()
-        if parent is not None:
-            parent.statusBar().showMessage(text)
+        show_console_message(self, text)
 
     def _update_position(self, position) -> None:
         self.position_button.setText("{:.0f} {:.0f} {:.0f}".format(*position))

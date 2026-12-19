@@ -33,6 +33,16 @@ except ImportError:
     winsound = None
 
 
+def show_console_message(widget, text: str) -> None:
+    """Show text in the main window's bottom-bar console line; an empty text resets it to Ready."""
+    while widget is not None:
+        update_title = getattr(widget, "update_title", None)
+        if callable(update_title):
+            update_title(text=text or "Ready")
+            return
+        widget = widget.parentWidget()
+
+
 def require_cs2(action: str = "send this command", parent=None) -> bool:
     """Whether CS2 can receive a console command, telling the user if not.
 
