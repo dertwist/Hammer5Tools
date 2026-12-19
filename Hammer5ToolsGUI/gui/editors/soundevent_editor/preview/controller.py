@@ -127,6 +127,7 @@ class PreviewController(QObject):
         self._device = MixerDevice(self, self._audio_format.sampleRate())
         self._device.open(QIODevice.OpenModeFlag.ReadOnly)
         self._sink: QAudioSink | None = None
+        self._fading = False
         self._play_origin = 0.0
         self._tick = QTimer(self, interval=30)
         self._tick.timeout.connect(self._on_tick)
@@ -316,7 +317,7 @@ class PreviewController(QObject):
     # region transport
     @property
     def playing(self) -> bool:
-        return self._sink is not None and self._sink.state() == QAudio.State.ActiveState
+        return self._sink is not None and self._sink.state() == QAudio.State.ActiveState and not self._fading
 
     def play(self) -> None:
         if self.schedule is None or self._busy:
@@ -350,7 +351,7 @@ class PreviewController(QObject):
 
     def seek(self, seconds: float) -> None:
         was_playing = self.playing
-        self._stop_sink()
+        self._stop_sink(fade=not was_playing)
         self.position = max(seconds, 0.0)
         self.playhead_changed.emit(self.position)
         if was_playing:
@@ -361,17 +362,31 @@ class PreviewController(QObject):
             self._sink = QAudioSink(self._audio_device, self._audio_format, self)
             # ~150 ms: the mixer runs on the GUI thread, so a short buffer underruns on every repaint stall.
             self._sink.setBufferSize(self._device.rate * BYTES_PER_FRAME * 15 // 100)
+        self._fading = False
         self._device.seek_time(self.position)
         self._play_origin = self.position
         self._sink.start(self._device)
         self._tick.start()
         self.playing_changed.emit(True)
 
-    def _stop_sink(self) -> None:
+    def _stop_sink(self, fade: bool = True) -> None:
+        """Stops playback; with ``fade`` the voices fade out first and the sink stops once that has been heard."""
         self._tick.stop()
-        if self._sink is not None and self._sink.state() != QAudio.State.StoppedState:
+        if self._sink is None or self._sink.state() == QAudio.State.StoppedState or self._fading:
+            return
+        if not fade:
             self._sink.stop()
             self.playing_changed.emit(False)
+            return
+        self._fading = True
+        delay = self._device.fade_out() + self._sink.bufferSize() / (self._device.rate * BYTES_PER_FRAME) + 0.05
+        QTimer.singleShot(round(delay * 1000), self, self._finish_fade)
+        self.playing_changed.emit(False)
+
+    def _finish_fade(self) -> None:
+        if self._fading and self._sink is not None:
+            self._fading = False
+            self._sink.stop()
 
     def _current_position(self) -> float:
         return self._play_origin + (self._sink.processedUSecs() / 1e6 if self._sink else 0.0)
@@ -390,7 +405,7 @@ class PreviewController(QObject):
 
     def shutdown(self) -> None:
         """Stops audio and waits for the pool before the editor is destroyed."""
-        self._stop_sink()
+        self._stop_sink(fade=False)
         self._generation += 1
         self._pool.waitForDone(5000)
         if self._session is not None:

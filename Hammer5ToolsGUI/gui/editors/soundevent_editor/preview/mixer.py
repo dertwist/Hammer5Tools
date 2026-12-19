@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy
 from PySide6.QtCore import QIODevice
@@ -103,9 +103,23 @@ def stereo_gains(gain: float, position, listener) -> tuple[float, float]:
     return gain * (1 - 0.5 * max(pan, 0)), gain * (1 - 0.5 * max(-pan, 0))
 
 
-def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RATE) -> numpy.ndarray:
-    """Mixes ``frames`` output frames from timeline time ``start``; returns (frames, 2) float32."""
+GAIN_RAMP = 0.02  # seconds over which a changed, added or removed voice gain glides instead of stepping
+VOICE_FADE_OUT = 0.2  # a stopped voice fades out over this long, like the game's voice fade
+
+
+def voice_key(voice: Voice) -> tuple:
+    return voice.node, voice.start, voice.file_offset, voice.samples.shape[0]
+
+
+def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RATE,
+           gains_from: dict | None = None) -> numpy.ndarray:
+    """Mixes ``frames`` output frames from timeline time ``start``; returns (frames, 2) float32.
+
+    With ``gains_from`` (voice key -> previous (left, right) gains), each voice glides from its previous gains over
+    ``GAIN_RAMP``; a voice already sounding but missing there glides in from silence.
+    """
     out = numpy.zeros((frames, OUTPUT_CHANNELS), dtype=numpy.float32)
+    ramp = None
     end = start + frames / rate
     times = None
     for voice in voices:
@@ -159,12 +173,19 @@ def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RA
                 chunk = chunk.view(numpy.float32).reshape(-1, 2)
         if voice.time_curve is not None:
             chunk = chunk * numpy.interp(local[active], *voice.time_curve).astype(numpy.float32)[:, None]
-        if chunk.shape[1] == 1:
-            out[active, 0] += chunk[:, 0] * voice.gain_left
-            out[active, 1] += chunk[:, 0] * voice.gain_right
-        else:
-            out[active, 0] += chunk[:, 0] * voice.gain_left
-            out[active, 1] += chunk[:, 1] * voice.gain_right
+        left, right = voice.gain_left, voice.gain_right
+        if gains_from is not None:
+            old = gains_from.get(voice_key(voice))
+            if old is None and voice.start < start:
+                old = (0.0, 0.0)
+            if old is not None and old != (left, right):
+                if ramp is None:
+                    ramp = numpy.minimum(numpy.arange(frames, dtype=numpy.float32) / max(GAIN_RAMP * rate, 1), 1)
+                glide = ramp[active]
+                left = old[0] + (left - old[0]) * glide
+                right = old[1] + (right - old[1]) * glide
+        out[active, 0] += chunk[:, 0] * left
+        out[active, 1] += chunk[:, -1] * right
     return out
 
 
@@ -238,15 +259,28 @@ class MixerDevice(QIODevice):
         self._voices: list[Voice] = []
         self._time = 0.0
         self._compressor = MasterCompressor(rate)
+        self._applied: dict = {}  # voice key -> gains last mixed, so changes glide
+        self._fade_left: int | None = None  # frames of stop fade remaining; None while playing
+        self._previous: list[Voice] = []
 
     def set_voices(self, voices: list[Voice]) -> None:
         with self._lock:
             self._voices = voices
 
     def seek_time(self, seconds: float) -> None:
+        """Restarts at ``seconds``; voices already sounding there fade in instead of starting with a click."""
         with self._lock:
             self._time = max(seconds, 0.0)
             self._compressor.reset()
+            self._applied = {}
+            self._previous = []
+            self._fade_left = None
+
+    def fade_out(self) -> float:
+        """Starts the stop fade; returns how long it lasts, after which the device only yields silence."""
+        with self._lock:
+            self._fade_left = round(VOICE_FADE_OUT * self.rate)
+        return VOICE_FADE_OUT
 
     def isSequential(self) -> bool:
         return True
@@ -259,9 +293,22 @@ class MixerDevice(QIODevice):
         if frames <= 0:
             return b""
         with self._lock:
-            voices, start = self._voices, self._time
+            voices, start, applied, fade_left = self._voices, self._time, self._applied, self._fade_left
             self._time += frames / self.rate
-        mixed = self._compressor.process(render(voices, start, frames, self.rate))
+            self._applied = {voice_key(voice): (voice.gain_left, voice.gain_right) for voice in voices}
+            if fade_left is not None:
+                self._fade_left = max(fade_left - frames, 0)
+        if fade_left == 0:
+            return bytes(frames * BYTES_PER_FRAME)
+        current = {voice_key(voice) for voice in voices}
+        # Voices that were just removed (muted, rescheduled) glide out instead of being cut.
+        leaving = [replace(voice, gain_left=0.0, gain_right=0.0) for voice in self._previous if voice_key(voice) not in current]
+        self._previous = voices
+        mixed = render(voices + leaving, start, frames, self.rate, applied)
+        if fade_left is not None:
+            total = VOICE_FADE_OUT * self.rate
+            mixed *= numpy.clip((fade_left - numpy.arange(frames, dtype=numpy.float32)) / total, 0, 1)[:, None]
+        mixed = self._compressor.process(mixed)
         return (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
 
     def writeData(self, data) -> int:

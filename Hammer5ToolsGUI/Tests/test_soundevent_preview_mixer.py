@@ -83,3 +83,51 @@ def test_pitched_voice_matches_direct_sinc_interpolation():
     expected = (weights * tone[index[:, None] + SINC_TAPS[None, :]]).sum(axis=1)
     assert numpy.abs(out[:, 0] - expected).max() < 1e-3
     assert numpy.abs(out[:, 1] + expected).max() < 1e-3
+
+
+def _device_frames(device, frames):
+    import numpy
+
+    return numpy.frombuffer(device.readData(frames * 4), dtype="<i2").reshape(-1, 2) / 32767
+
+
+def test_voice_gain_changes_glide_and_stop_fades_out_over_the_voice_fade():
+    import numpy
+
+    from gui.editors.soundevent_editor.preview.mixer import GAIN_RAMP, OUTPUT_RATE, VOICE_FADE_OUT, MixerDevice
+
+    tone = numpy.full((OUTPUT_RATE * 4, 1), 0.25, dtype=numpy.float32)
+    device = MixerDevice()
+    device.set_voices([Voice(0.0, None, tone, OUTPUT_RATE, 0.0, 1.0, 1.0, 1.0, -1, -1, node=1)])
+    device.seek_time(0.5)
+    start = _device_frames(device, 4800)[:, 0]
+    # Starting inside a sounding voice fades it in rather than jumping to full level.
+    assert start[0] < 0.01 and abs(start[-1] - 0.25) < 0.01
+    assert numpy.abs(numpy.diff(start)).max() < 0.25 / (GAIN_RAMP * OUTPUT_RATE) + 1e-3
+
+    device.set_voices([Voice(0.0, None, tone, OUTPUT_RATE, 0.0, 1.0, 0.5, 0.5, -1, -1, node=1)])
+    moved = _device_frames(device, 4800)[:, 0]
+    assert abs(moved[0] - 0.25) < 0.01 and abs(moved[-1] - 0.125) < 0.01
+    assert numpy.abs(numpy.diff(moved)).max() < 0.01
+
+    assert device.fade_out() == VOICE_FADE_OUT
+    fading = _device_frames(device, round(VOICE_FADE_OUT * OUTPUT_RATE) + 480)[:, 0]
+    assert abs(fading[0] - 0.125) < 0.01 and numpy.abs(fading[-480:]).max() == 0
+    assert numpy.all(numpy.diff(fading) <= 1e-4)
+    assert not _device_frames(device, 480).any()
+
+
+def test_muted_voice_glides_out_instead_of_cutting():
+    import numpy
+
+    from gui.editors.soundevent_editor.preview.mixer import OUTPUT_RATE, MixerDevice
+
+    tone = numpy.full((OUTPUT_RATE * 4, 1), 0.25, dtype=numpy.float32)
+    device = MixerDevice()
+    device.set_voices([Voice(0.0, None, tone, OUTPUT_RATE, 0.0, 1.0, 1.0, 1.0, -1, -1, node=1)])
+    device.seek_time(0.0)
+    _device_frames(device, 4800)
+    device.set_voices([])
+    out = _device_frames(device, 4800)[:, 0]
+    assert abs(out[0] - 0.25) < 0.01 and out[-1] == 0
+    assert numpy.abs(numpy.diff(out)).max() < 0.01
