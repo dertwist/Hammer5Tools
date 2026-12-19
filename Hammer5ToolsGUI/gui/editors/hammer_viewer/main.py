@@ -69,7 +69,8 @@ class HammerViewerMainWindow(QMainWindow):
         self._items: dict[str, QTreeWidgetItem] = {}
         self._syncing = False
         self._path: str | None = None
-        self._quick_hidden: list[str] = []
+        # The hidden objects, as the map's visibility manager saved them; sets and groups only show and edit them.
+        self._hidden: set[str] = set()
 
         cs2 = get_cs2_path()
         self._addon = get_addon_name() or ""
@@ -135,7 +136,7 @@ class HammerViewerMainWindow(QMainWindow):
         self.visibility_groups.setHeaderLabels(["Group", "Num"])
         self.visibility_groups.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.visibility_groups.header().setStretchLastSection(False)
-        self.visibility_groups.itemChanged.connect(lambda *_: self._apply_hidden())
+        self.visibility_groups.itemChanged.connect(self._on_group_toggled)
         groups_dock = QDockWidget("Visibility Groups", self)
         groups_dock.setObjectName("hammer_viewer_visibility_groups")
         groups_dock.setWidget(self.visibility_groups)
@@ -145,7 +146,7 @@ class HammerViewerMainWindow(QMainWindow):
         self.selection_sets.setHeaderLabels(["Vis", "Selection", "Num"])
         self.selection_sets.header().setSectionResizeMode(1, QHeaderView.Stretch)
         self.selection_sets.header().setStretchLastSection(False)
-        self.selection_sets.itemChanged.connect(lambda *_: self._apply_hidden())
+        self.selection_sets.itemChanged.connect(self._on_group_toggled)
         self.selection_sets.itemClicked.connect(self._on_selection_set_clicked)
         sets_dock = QDockWidget("Selection Sets", self)
         sets_dock.setObjectName("hammer_viewer_selection_sets")
@@ -283,7 +284,7 @@ class HammerViewerMainWindow(QMainWindow):
     # -- visibility groups and selection sets ---------------------------------
 
     def _fill_groups(self, scene) -> None:
-        self._quick_hidden = list(scene.hidden)
+        self._hidden = set(scene.hidden)
         for tree, groups in ((self.visibility_groups, scene.visibility_groups),
                              (self.selection_sets, scene.selection_sets)):
             tree.blockSignals(True)
@@ -300,23 +301,42 @@ class HammerViewerMainWindow(QMainWindow):
         columns = ["", group.name or "(unnamed)", str(group.count)] if sets else [group.name, str(group.count)]
         item = QTreeWidgetItem(columns)
         item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-        item.setCheckState(0, Qt.Checked)
         item.setData(0, _GROUP_ROLE, group.ids)
+        item.setCheckState(0, self._check_state(group.ids))
         for child in group.children:
             item.addChild(self._make_group_item(child, sets=sets))
         return item
 
+    def _check_state(self, ids) -> Qt.CheckState:
+        """Shown, hidden or partly hidden, from the map's hidden objects, as Hammer's Vis column shows a set."""
+        hidden = sum(1 for node_id in ids if node_id in self._hidden)
+        if hidden == 0:
+            return Qt.Checked
+        return Qt.Unchecked if hidden == len(ids) else Qt.PartiallyChecked
+
+    def _on_group_toggled(self, item: QTreeWidgetItem, column: int) -> None:
+        if column != 0:
+            return
+        ids = item.data(0, _GROUP_ROLE) or []
+        if item.checkState(0) == Qt.Unchecked:
+            self._hidden.update(ids)
+        else:
+            self._hidden.difference_update(ids)
+        self._apply_hidden()
+
     def _apply_hidden(self) -> None:
-        """Hides the quick-hidden objects and everything in an unchecked group or set."""
-        hidden = set(self._quick_hidden)
+        """Hides the hidden objects and refreshes every group's and set's check from them."""
         for tree in (self.visibility_groups, self.selection_sets):
-            iterator = QTreeWidgetItemIterator(tree)
-            while iterator.value() is not None:
-                item = iterator.value()
-                if item.checkState(0) != Qt.Checked:
-                    hidden.update(item.data(0, _GROUP_ROLE) or [])
-                iterator += 1
-        self.viewport.set_hidden(sorted(hidden))
+            tree.blockSignals(True)
+            try:
+                iterator = QTreeWidgetItemIterator(tree)
+                while iterator.value() is not None:
+                    item = iterator.value()
+                    item.setCheckState(0, self._check_state(item.data(0, _GROUP_ROLE) or []))
+                    iterator += 1
+            finally:
+                tree.blockSignals(False)
+        self.viewport.set_hidden(sorted(self._hidden))
 
     def _on_selection_set_clicked(self, item: QTreeWidgetItem, column: int) -> None:
         if column == 0:
@@ -341,7 +361,7 @@ class HammerViewerMainWindow(QMainWindow):
         self._on_outliner_selection()
 
     def unhide_all(self) -> None:
-        self._quick_hidden = []
+        self._hidden.clear()
         self._apply_hidden()
 
     def frame_selection(self) -> None:
