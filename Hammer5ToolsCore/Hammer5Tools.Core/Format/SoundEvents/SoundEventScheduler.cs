@@ -40,6 +40,8 @@ public sealed record SoundSchedule(
 public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundFileInfo?> files, IReadOnlyDictionary<string, double>? mixVolumes = null)
 {
     private const int MaxDepth = 8;
+    // Looping copies of a retriggered event stack up in game; the preview stops adding them here to bound mixer load.
+    private const int MaxLoopingCopies = 16;
     private readonly List<SoundNode> nodes = [];
     private readonly Dictionary<string, int> lanes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SoundInstance> instances = [];
@@ -112,6 +114,7 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
             StartChildren(id, children, start, definition.ChildPosition(position), path, lane, childAncestors, -1);
 
         var previousTrack = -1;
+        var loopingCopies = 0;
         var clock = start;
         for (var index = 0; ; index++)
         {
@@ -184,9 +187,13 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
             StartChildren(id, children, clock, definition.ChildPosition(instancePosition), path, lane, childAncestors, index);
 
-            // A looping sound never ends, so further copies would only stack the same loop.
-            if (!retrigger || end is null)
+            if (!retrigger)
                 break;
+            if (end is null && ++loopingCopies >= MaxLoopingCopies)
+            {
+                diagnostics.Add($"'{name}' stacks looping copies; the preview stops adding them after {MaxLoopingCopies}.");
+                break;
+            }
         }
     }
 

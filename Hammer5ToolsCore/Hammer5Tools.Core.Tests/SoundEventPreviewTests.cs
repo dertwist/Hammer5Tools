@@ -127,6 +127,37 @@ public sealed class SoundEventPreviewTests
     }
 
     [Test]
+    public async Task RetriggeredCopiesOfALongSoundOverlap()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"beep": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_interval_min": 1, "retrigger_interval_max": 1,
+                      "vsnd_files_track_01": "sounds/beep.vsnd"}}
+            """).RootElement);
+        var instances = Schedule(bank, "beep", to: 6, seconds: 3).Instances;
+
+        // At t = 4.5 three 3-second copies (started at 2, 3 and 4) sound together.
+        await Assert.That(instances.Count(instance => instance.Start <= 4.5 && instance.End > 4.5)).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task LoopingRetriggeredCopiesStackUpToTheCap()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"hum": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_interval_min": 1, "retrigger_interval_max": 1,
+                     "vsnd_files_track_01": "sounds/hum.vsnd"}}
+            """).RootElement);
+        var schedule = new SoundEventScheduler(bank, _ => new SoundFileInfo(2, 0, 2))
+            .Schedule(new SoundScheduleRequest("hum", 1, 0, 60, Vector3.Zero));
+
+        await Assert.That(schedule.Instances.Take(5).Select(instance => instance.Start).ToArray()).IsEquivalentTo([1.0, 2.0, 3.0, 4.0, 5.0]);
+        await Assert.That(schedule.Instances.All(instance => instance.End is null)).IsTrue();
+        await Assert.That(schedule.Instances.Count).IsEqualTo(16);
+        await Assert.That(schedule.Diagnostics.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task RetriggerCountZeroPlaysNothingAndChildrenRestartWithEachCopy()
     {
         var bank = new SoundEventBank();
@@ -147,12 +178,27 @@ public sealed class SoundEventPreviewTests
     }
 
     [Test]
+    public async Task InstalledGameMixPlaysVoQuieterThanWeapons()
+    {
+        // Reads the installed game's mixer file; without a CS2 install there is nothing to compare.
+        if (Hammer5Tools.Core.IO.Domain.Cs2InstallLocator.TryLocate() is not { } root
+            || Path.Combine(root, "game", "csgo", "pak01_dir.vpk") is not { } vpk || !File.Exists(vpk))
+            return;
+        using var index = new Hammer5Tools.Core.IO.Vpk.VpkIndex();
+        index.MountVpk(vpk);
+        var volumes = SoundMixer.ParseVolumes(Encoding.UTF8.GetString(index.TryReadBytes("scripts/soundmixers.txt")!));
+        var decibels = 20 * Math.Log10(volumes["VO"] / volumes["Weapons"]);
+
+        await Assert.That(decibels).IsBetween(-6.0, -4.0);
+    }
+
+    [Test]
     public async Task WithoutADistanceCurveTheVolumeDoesNotFallOff()
     {
         var bank = new SoundEventBank();
         bank.AddJson(JsonDocument.Parse("""
-            {"far": {"type": "csgo_mega", "position": [5000, 0, 0], "vsnd_files_track_01": "sounds/far.vsnd"},
-             "flat": {"type": "csgo_mega", "position": [5000, 0, 0], "distance_volume_mapping_curve": [[0, 0.5, 0, 0, 2, 3]], "vsnd_files_track_01": "sounds/far.vsnd"}}
+            {"far": {"type": "csgo_mega", "position": [3023, 23, 32], "vsnd_files_track_01": "sounds/far.vsnd"},
+             "flat": {"type": "csgo_mega", "position": [3023, 23, 32], "distance_volume_mapping_curve": [[0, 0.5, 0, 0, 2, 3]], "vsnd_files_track_01": "sounds/far.vsnd"}}
             """).RootElement);
 
         await Assert.That(Schedule(bank, "far").Instances.Single().DistanceGain).IsEqualTo(1.0);
@@ -193,7 +239,7 @@ public sealed class SoundEventPreviewTests
     {
         var bank = new SoundEventBank();
         bank.AddJson(JsonDocument.Parse("""
-            {"far": {"type": "csgo_mega", "enable_retrigger": true, "position": [2000, 0, 0], "vsnd_files_track_01": "sounds/far.vsnd"}}
+            {"far": {"type": "csgo_mega", "enable_retrigger": true, "position": [1223, 23, 32], "vsnd_files_track_01": "sounds/far.vsnd"}}
             """).RootElement);
         var schedule = Schedule(bank, "far");
 
