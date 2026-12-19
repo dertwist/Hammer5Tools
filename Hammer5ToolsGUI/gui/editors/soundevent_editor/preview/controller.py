@@ -6,6 +6,8 @@ import json
 import logging
 import os
 import random
+import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 HORIZON_STEP = 60.0
 PEAK_BUCKET = 256
+SOUND_CACHE_BYTES = 384 * 1024 * 1024  # decoded, resampled sounds kept for replay
 
 
 
@@ -86,6 +89,48 @@ def _describe_error(error: Exception) -> str:
     return f"Preview unavailable:\n{text}"
 
 
+class _SoundCache:
+    """Decoded sounds, least recently used first out once they pass ``budget`` bytes (None marks unreadable files)."""
+
+    def __init__(self, budget: int) -> None:
+        self.budget = budget
+        self.size = 0
+        self._items: OrderedDict[str, object] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __contains__(self, path: str) -> bool:
+        return path in self._items
+
+    def get(self, path: str):
+        return self._items.get(path)
+
+    def put(self, path: str, sound, keep=()) -> list[str]:
+        """Stores ``sound`` and returns the paths evicted to stay in budget; paths in ``keep`` are never evicted."""
+        with self._lock:
+            old = self._items.pop(path, None)
+            self.size -= _nbytes(old)
+            self._items[path] = sound
+            self.size += _nbytes(sound)
+            evicted = []
+            for candidate in list(self._items):
+                if self.size <= self.budget:
+                    break
+                if candidate != path and candidate not in keep:
+                    self.size -= _nbytes(self._items.pop(candidate))
+                    evicted.append(candidate)
+            return evicted
+
+    def touch(self, paths) -> None:
+        with self._lock:
+            for path in paths:
+                if path in self._items:
+                    self._items.move_to_end(path)
+
+
+def _nbytes(sound) -> int:
+    return 0 if sound is None else sound.samples.nbytes
+
+
 class PreviewController(QObject):
     """One controller feeds both timeline views, the strip and the position window."""
 
@@ -111,7 +156,7 @@ class PreviewController(QObject):
         self._all_voices: list[Voice] = []
         self._horizon = HORIZON_STEP
         self._session = None
-        self._sounds: dict[str, object] = {}
+        self._sounds = _SoundCache(SOUND_CACHE_BYTES)
         self._peaks: dict[str, numpy.ndarray] = {}
         self._generation = 0
         self._busy = False
@@ -126,6 +171,8 @@ class PreviewController(QObject):
         self._audio_device, self._audio_format = _output_format()
         self._device = MixerDevice(self, self._audio_format.sampleRate())
         self._device.open(QIODevice.OpenModeFlag.ReadOnly)
+        # Mount the game archives now, while the user is still reading the event, not on the first play.
+        self._pool.start(_Job(lambda: self._open_session(), -1, self._relay))
         self._sink: QAudioSink | None = None
         self._fading = False
         self._play_origin = 0.0
@@ -207,6 +254,8 @@ class PreviewController(QObject):
 
     def _decode(self, schedule: dict) -> tuple[str, dict]:
         unreadable = []
+        needed = {instance["file"] for instance in schedule["instances"]}
+        self._sounds.touch(needed)
         for instance in schedule["instances"]:
             path = instance["file"]
             if path not in self._sounds:
@@ -219,11 +268,12 @@ class PreviewController(QObject):
                             loop_start=round(sound.loop_start * scale) if sound.loop_start >= 0 else sound.loop_start,
                             loop_end=round(sound.loop_end * scale),
                         )
-                    self._sounds[path] = sound
+                    for evicted in self._sounds.put(path, sound, keep=needed):
+                        self._peaks.pop(evicted, None)
                     self.peaks(path)  # off the GUI thread; the first paint would otherwise compute it
                 except Exception as error:
                     logger.warning("Cannot decode %s: %s", path, error)
-                    self._sounds[path] = None
+                    self._sounds.put(path, None)
             if self._sounds.get(path) is None and path not in unreadable:
                 unreadable.append(path)
         schedule["unreadable"] = unreadable
@@ -248,6 +298,7 @@ class PreviewController(QObject):
             return
         self._busy = False
         if stage == "schedule":
+            self._sounds.touch({instance["file"] for instance in result["instances"]})
             result["unreadable"] = [path for path in dict.fromkeys(i["file"] for i in result["instances"]) if self._sounds.get(path) is None]
         self.schedule = result
         self._all_voices = self._voices(result)
@@ -424,6 +475,7 @@ class PreviewController(QObject):
     def shutdown(self) -> None:
         """Stops audio and waits for the pool before the editor is destroyed."""
         self._stop_sink(fade=False)
+        self._device.stop_worker()
         self._generation += 1
         self._pool.waitForDone(5000)
         if self._session is not None:

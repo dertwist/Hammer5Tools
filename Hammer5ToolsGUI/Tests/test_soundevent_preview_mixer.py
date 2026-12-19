@@ -79,7 +79,7 @@ def test_pitched_voice_matches_direct_sinc_interpolation():
 
     position = (0.1 + numpy.arange(4800) / rate) * pitch * rate
     index = numpy.floor(position).astype(numpy.int64)
-    weights = _sinc_weights(position - index, 0.97 / pitch)
+    weights = _sinc_weights(position - index, round(0.97 / pitch * 100) / 100)
     expected = (weights * tone[index[:, None] + SINC_TAPS[None, :]]).sum(axis=1)
     assert numpy.abs(out[:, 0] - expected).max() < 1e-3
     assert numpy.abs(out[:, 1] + expected).max() < 1e-3

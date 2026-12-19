@@ -27,16 +27,24 @@ def _sinc_weights(fraction: numpy.ndarray, cutoff: float) -> numpy.ndarray:
 
 PHASES = 4096  # fractional positions per table; nearest phase is within 1/8192 sample (~-70 dB at 20 kHz)
 _tables: dict[int, numpy.ndarray] = {}
+_window: tuple[numpy.ndarray, numpy.ndarray] | None = None
 
 
 def _polyphase(cutoff: float) -> numpy.ndarray:
-    """(PHASES + 1, taps) weights for evenly spaced fractions; cached per cutoff rounded to 1/1000."""
-    key = round(cutoff * 1000)
+    """(PHASES + 1, taps) weights for evenly spaced fractions; cached per cutoff rounded to 1/100."""
+    key = round(cutoff * 100)
     table = _tables.get(key)
     if table is None:
         if len(_tables) > 64:
             _tables.clear()
-        table = _tables[key] = _sinc_weights(numpy.arange(PHASES + 1) / PHASES, key / 1000)
+        global _window
+        if _window is None:
+            # The Kaiser window only depends on the tap offsets, not the cutoff: build it once.
+            offset = SINC_TAPS[None, :] - (numpy.arange(PHASES + 1) / PHASES)[:, None]
+            _window = (offset, numpy.i0(KAISER_BETA * numpy.sqrt(numpy.clip(1 - (offset / SINC_HALF) ** 2, 0, 1))) / numpy.i0(KAISER_BETA))
+        offset, window = _window
+        weights = key / 100 * numpy.sinc(key / 100 * offset) * window
+        table = _tables[key] = (weights / weights.sum(axis=1, keepdims=True)).astype(numpy.float32)
     return table
 
 
@@ -250,22 +258,38 @@ class MasterCompressor:
 
 
 class MixerDevice(QIODevice):
-    """Sequential QIODevice the sink pulls from; voices and time can change while it plays."""
+    """Sequential QIODevice the sink pulls from; voices and time can change while it plays.
+
+    A worker thread mixes ahead into a small buffer, so the sink's pulls on the GUI thread only copy bytes and a slow
+    repaint no longer starves the audio. Any change (voices, seek, stop fade) drops the audio mixed ahead and mixes
+    again from the point the sink has reached, so changes are heard as quickly as before.
+    """
+
+    BLOCK = 1024  # frames mixed per worker step
+    AHEAD = 0.1  # seconds the worker keeps mixed ahead of the sink
 
     def __init__(self, parent=None, rate: int = OUTPUT_RATE) -> None:
         super().__init__(parent)
         self.rate = rate
         self._lock = threading.Lock()
+        self._wake = threading.Condition(self._lock)
+        self._render_lock = threading.Lock()  # one mixer step at a time, in order
         self._voices: list[Voice] = []
-        self._time = 0.0
+        self._time = 0.0  # timeline time of the next frame to mix
         self._compressor = MasterCompressor(rate)
         self._applied: dict = {}  # voice key -> gains last mixed, so changes glide
         self._fade_left: int | None = None  # frames of stop fade remaining; None while playing
         self._previous: list[Voice] = []
+        self._ahead = bytearray()  # mixed but not yet pulled by the sink
+        self._epoch = 0  # bumped whenever mixed-ahead audio becomes stale
+        self._running = True
+        self._worker = threading.Thread(target=self._work, name="sound-preview-mixer", daemon=True)
+        self._worker.start()
 
     def set_voices(self, voices: list[Voice]) -> None:
         with self._lock:
             self._voices = voices
+            self._rewind()
 
     def seek_time(self, seconds: float) -> None:
         """Restarts at ``seconds``; voices already sounding there fade in instead of starting with a click."""
@@ -275,12 +299,76 @@ class MixerDevice(QIODevice):
             self._applied = {}
             self._previous = []
             self._fade_left = None
+            self._ahead.clear()
+            self._epoch += 1
+            self._wake.notify()
 
     def fade_out(self) -> float:
         """Starts the stop fade; returns how long it lasts, after which the device only yields silence."""
         with self._lock:
+            self._rewind()
             self._fade_left = round(VOICE_FADE_OUT * self.rate)
         return VOICE_FADE_OUT
+
+    def stop_worker(self) -> None:
+        with self._lock:
+            self._running = False
+            self._wake.notify()
+        self._worker.join(1.0)
+
+    def _rewind(self) -> None:
+        """Drops audio mixed ahead (lock held); the next mix starts where the sink is."""
+        frames = len(self._ahead) // BYTES_PER_FRAME
+        self._time -= frames / self.rate
+        if self._fade_left is not None:
+            self._fade_left = min(self._fade_left + frames, round(VOICE_FADE_OUT * self.rate))
+        self._ahead.clear()
+        self._epoch += 1
+        self._wake.notify()
+
+    def _mix(self, frames: int, keep_ahead: bool) -> bytes | None:
+        """Mixes the next ``frames``; caller holds ``_render_lock``. Returns None if a change made the block stale."""
+        with self._lock:
+            voices, start, applied, fade_left = self._voices, self._time, self._applied, self._fade_left
+            previous, epoch = self._previous, self._epoch
+        if fade_left == 0:
+            data = bytes(frames * BYTES_PER_FRAME)
+            next_applied, next_fade = applied, 0
+        else:
+            current = {voice_key(voice) for voice in voices}
+            # Voices that were just removed (muted, rescheduled) glide out instead of being cut.
+            leaving = [replace(voice, gain_left=0.0, gain_right=0.0) for voice in previous if voice_key(voice) not in current]
+            mixed = render(voices + leaving, start, frames, self.rate, applied)
+            if fade_left is not None:
+                total = VOICE_FADE_OUT * self.rate
+                mixed *= numpy.clip((fade_left - numpy.arange(frames, dtype=numpy.float32)) / total, 0, 1)[:, None]
+            mixed = self._compressor.process(mixed)
+            data = (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
+            next_applied = {voice_key(voice): (voice.gain_left, voice.gain_right) for voice in voices}
+            next_fade = None if fade_left is None else max(fade_left - frames, 0)
+        with self._lock:
+            if epoch != self._epoch:
+                return None
+            self._time = start + frames / self.rate
+            self._applied, self._previous, self._fade_left = next_applied, voices, next_fade
+            if keep_ahead:
+                self._ahead += data
+        return data
+
+    def _work(self) -> None:
+        target = round(self.AHEAD * self.rate) * BYTES_PER_FRAME
+        while True:
+            with self._lock:
+                while self._running and len(self._ahead) >= target:
+                    self._wake.wait()
+                if not self._running:
+                    return
+            with self._render_lock:
+                try:
+                    self._mix(self.BLOCK, keep_ahead=True)
+                except Exception:  # a bad voice must not kill the mixer thread; the pull path reports it
+                    with self._lock:
+                        self._wake.wait(0.05)
 
     def isSequential(self) -> bool:
         return True
@@ -289,27 +377,26 @@ class MixerDevice(QIODevice):
         return self.rate * BYTES_PER_FRAME + super().bytesAvailable()
 
     def readData(self, maxlen: int) -> bytes:
-        frames = maxlen // BYTES_PER_FRAME
-        if frames <= 0:
+        wanted = (maxlen // BYTES_PER_FRAME) * BYTES_PER_FRAME
+        if wanted <= 0:
             return b""
+        out = self._take(wanted)
+        if len(out) < wanted:
+            # Not enough mixed ahead (just started or changed): wait for the worker's block, then mix the rest here.
+            with self._render_lock:
+                out += self._take(wanted - len(out))
+                while len(out) < wanted:
+                    block = self._mix((wanted - len(out)) // BYTES_PER_FRAME, keep_ahead=False)
+                    if block is not None:
+                        out += block
+        return out
+
+    def _take(self, size: int) -> bytes:
         with self._lock:
-            voices, start, applied, fade_left = self._voices, self._time, self._applied, self._fade_left
-            self._time += frames / self.rate
-            self._applied = {voice_key(voice): (voice.gain_left, voice.gain_right) for voice in voices}
-            if fade_left is not None:
-                self._fade_left = max(fade_left - frames, 0)
-        if fade_left == 0:
-            return bytes(frames * BYTES_PER_FRAME)
-        current = {voice_key(voice) for voice in voices}
-        # Voices that were just removed (muted, rescheduled) glide out instead of being cut.
-        leaving = [replace(voice, gain_left=0.0, gain_right=0.0) for voice in self._previous if voice_key(voice) not in current]
-        self._previous = voices
-        mixed = render(voices + leaving, start, frames, self.rate, applied)
-        if fade_left is not None:
-            total = VOICE_FADE_OUT * self.rate
-            mixed *= numpy.clip((fade_left - numpy.arange(frames, dtype=numpy.float32)) / total, 0, 1)[:, None]
-        mixed = self._compressor.process(mixed)
-        return (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
+            out = bytes(self._ahead[:size])
+            del self._ahead[:size]
+            self._wake.notify()
+        return out
 
     def writeData(self, data) -> int:
         return 0

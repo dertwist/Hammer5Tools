@@ -64,3 +64,19 @@ def test_schedule_shows_before_decoding_and_voices_follow(qt_app):
     assert session.decoded == ["sounds/a.vsnd"]
     assert len(controller._all_voices) == 1
     controller.shutdown()
+
+
+def test_sound_cache_evicts_least_recent_but_keeps_what_the_schedule_needs():
+    from gui.editors.soundevent_editor.preview.controller import _SoundCache
+
+    def sound(frames):
+        return DecodedSound(48000, numpy.zeros((frames, 1), numpy.float32), -1, 0)
+
+    cache = _SoundCache(budget=3 * 4000)
+    for name in "abc":
+        cache.put(name, sound(1000))
+    cache.touch(["a"])
+    assert cache.put("d", sound(1000), keep={"b"}) == ["c"]
+    assert "a" in cache and "b" in cache and "d" in cache and cache.size == 3 * 4000
+    cache.put("e", None)
+    assert cache.get("e") is None and "e" in cache
