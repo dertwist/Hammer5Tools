@@ -392,7 +392,6 @@ QLabel[h5Component="soundeventPreviewMessage"] {
 QLabel[h5Component="soundeventPreviewTime"] {
     font-family: Consolas, monospace;
 }
-QLabel[h5Component="soundeventPreviewStatus"],
 QLabel[h5Component="soundeventPreviewNote"] {
     color: @text_muted;
 }

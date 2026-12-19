@@ -7,6 +7,9 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
+from gui.editors.soundevent_editor.soundevent_player import play_soundevent
+from gui.other.cs2_netcon import CS2Netcon
+from gui.widgets import require_cs2
 
 ICONS = {
     "first": ":/valve_common/icons/tools/common/control_first.png",
@@ -19,8 +22,8 @@ ICONS = {
     "zoom_out": ":/valve_common/icons/tools/common/zoom_out.png",
     "expand": ":/icons/open_in_full_24dp.svg",
     "collapse": ":/icons/bottom_panel_close_24dp.svg",
-    "in_game": ":/valve_common/icons/tools/model_editor/play_sound.png",
 }
+ROW_HEIGHT = 22
 
 
 def format_time(seconds: float) -> str:
@@ -32,6 +35,7 @@ def tool_button(parent: QWidget, icon: str, tip: str, text: str = "", checkable:
     button = QToolButton(parent)
     button.setIcon(QIcon(ICONS[icon]))
     button.setIconSize(QSize(14, 14))
+    button.setFixedHeight(ROW_HEIGHT)
     button.setToolTip(tip)
     button.setAutoRaise(True)
     button.setCheckable(checkable)
@@ -81,7 +85,7 @@ class TransportBar(QWidget):
 
         self.seed_spin = QSpinBox(self)
         self.seed_spin.setPrefix("seed ")
-        self.seed_spin.setFixedWidth(96)
+        self.seed_spin.setFixedSize(96, ROW_HEIGHT)
         self.seed_spin.setRange(1, 999_999)
         self.seed_spin.setValue(controller.seed)
         self.seed_spin.setToolTip("Random seed for volume/pitch ranges, track picks, retrigger intervals and random positions")
@@ -92,6 +96,7 @@ class TransportBar(QWidget):
         row.addWidget(reroll)
         if full:
             each = QToolButton(self)
+            each.setFixedHeight(ROW_HEIGHT)
             each.setText("auto")
             each.setCheckable(True)
             each.setAutoRaise(True)
@@ -116,11 +121,13 @@ class TransportBar(QWidget):
             zoom_in = tool_button(self, "zoom_in", "Zoom in (wheel)")
             zoom_in.clicked.connect(lambda: self.zoom_requested.emit(0.8))
             fit = QToolButton(self)
+            fit.setFixedHeight(ROW_HEIGHT)
             fit.setText("Fit")
             fit.setAutoRaise(True)
             fit.setToolTip("Fit the first cycle (double-click the timeline)")
             fit.clicked.connect(self.fit_requested)
             follow = QToolButton(self)
+            follow.setFixedHeight(ROW_HEIGHT)
             follow.setText("Follow")
             follow.setCheckable(True)
             follow.setChecked(True)
@@ -130,6 +137,16 @@ class TransportBar(QWidget):
             for widget in (zoom_out, zoom_in, fit, follow):
                 row.addWidget(widget)
             row.addWidget(_separator(self))
+
+        cs2_play = tool_button(self, "play", "Play the saved, compiled event in CS2 (console)")
+        cs2_play.clicked.connect(lambda: controller.event_name and play_soundevent(controller.event_name))
+        cs2_stop = tool_button(self, "stop", "Stop all sound events in CS2")
+        cs2_stop.clicked.connect(lambda: require_cs2("stop sound events") and CS2Netcon.send("snd_sos_stop_all_soundevents"))
+        cs2_label = QLabel("CS2", self)
+        cs2_label.setToolTip("In-game playback through the CS2 console")
+        for widget in (cs2_label, cs2_play, cs2_stop):
+            row.addWidget(widget)
+        row.addWidget(_separator(self))
 
         view = tool_button(self, "collapse" if full else "expand", "Collapse to the strip (F11)" if full else "Expand to the timeline dock (F11)")
         view.clicked.connect(self.toggle_view_requested)

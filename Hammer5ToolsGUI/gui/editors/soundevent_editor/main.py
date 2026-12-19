@@ -165,10 +165,6 @@ class SoundEventEditorMainWindow(QMainWindow):
         self._pre_rename_name = None
         self.ui.hierarchy_widget.setHeaderLabels(['Event'])
 
-        from gui.editors.soundevent_editor.soundevent_player import SoundEventPlayerWidget
-        self.soundevent_player_widget = SoundEventPlayerWidget(self)
-        self.soundevent_player_widget.set_event_resolver(lambda: self.ui.hierarchy_widget.currentItem().text(0) if self.ui.hierarchy_widget.currentItem() else None)
-        # Docked under the property editor; see init_properties_window().
 
         # Init Property Browser Dock
         self.property_browser_widget = PropertyBrowserWidget(self)
@@ -422,14 +418,12 @@ class SoundEventEditorMainWindow(QMainWindow):
         from PySide6.QtGui import QShortcut
 
         from gui.editors.soundevent_editor.preview.controller import PreviewController
-        from gui.editors.soundevent_editor.preview.strip import InGameSection, PreviewPanel, PreviewStrip
+        from gui.editors.soundevent_editor.preview.strip import PreviewPanel, PreviewStrip
 
         self.preview_controller = PreviewController(lambda: self.ui.hierarchy_widget.soundevent_document.events, self)
         self.preview_strip = PreviewStrip(self.preview_controller, self)
         self.PropertiesWindow.ui.verticalLayout_3.addWidget(self.preview_strip)
         self.preview_panel = PreviewPanel(self.preview_controller, self)
-        self.preview_in_game = InGameSection(self.soundevent_player_widget, self)
-        self.preview_strip.section_layout.addWidget(self.preview_in_game)
         self.preview_position_window = None
 
         # The timeline dock spans only the central editor: side docks keep the full window height.
@@ -465,12 +459,10 @@ class SoundEventEditorMainWindow(QMainWindow):
         self.resizeDocks([self.preview_timeline_dock], [300], Qt.Vertical)
 
     def _on_preview_dock_visibility(self, visible):
-        """One set of controls at a time: the dock takes the transport and In-game section, the strip hides."""
+        """One set of controls at a time: the strip hides while the dock is open."""
         if self.preview_timeline_dock.isFloating() and not visible:
             visible = self.preview_timeline_dock.isVisible()
         self.preview_strip.setVisible(not visible)
-        target = self.preview_panel if visible else self.preview_strip
-        target.section_layout.addWidget(self.preview_in_game)
 
     PropertiesWindowInit = init_properties_window
 

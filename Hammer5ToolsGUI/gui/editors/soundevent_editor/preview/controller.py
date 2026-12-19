@@ -218,18 +218,6 @@ class PreviewController(QObject):
     def _apply_lane_flags(self) -> None:
         self._device.set_voices([voice for voice in self._all_voices if self.audible(voice.node)])
 
-    def stats(self) -> str:
-        """Status line for the full timeline."""
-        if not self.schedule:
-            return ""
-        files = {instance["file"] for instance in self.schedule["instances"]}
-        decoded = [self._sounds[path] for path in files if self._sounds.get(path) is not None]
-        megabytes = sum(sound.samples.nbytes for sound in decoded) / 1e6
-        parts = [f"{len(self.schedule['instances'])} instances", f"{len(decoded)}/{len(files)} files, {megabytes:.1f} MB"]
-        if self.schedule.get("missing"):
-            parts.append("missing: " + ", ".join(self.schedule["missing"][:3]))
-        return "  \u00b7  ".join(parts)
-
     def duration(self) -> float:
         if not self.schedule:
             return 0.0
