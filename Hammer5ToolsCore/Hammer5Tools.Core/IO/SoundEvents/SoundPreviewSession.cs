@@ -18,6 +18,7 @@ public sealed class SoundPreviewSession : IDisposable
     private readonly Lock gate = new();
     private readonly Dictionary<string, DecodedSound?> decoded = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> recent = new();
+    private readonly Dictionary<string, SoundFileInfo?> infos = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> gameEventFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, Dictionary<string, object?>>> parsedGameFiles = new(StringComparer.OrdinalIgnoreCase);
     private long cachedBytes;
@@ -63,8 +64,44 @@ public sealed class SoundPreviewSession : IDisposable
             listener,
             root.TryGetProperty("stopAt", out var stop) && stop.ValueKind == JsonValueKind.Number ? stop.GetDouble() : null,
             root.TryGetProperty("maxInstances", out var max) ? max.GetInt32() : 5000);
-        var schedule = new SoundEventScheduler(bank, file => Decode(file)?.Info, MixVolumes()).Schedule(request);
+        var schedule = new SoundEventScheduler(bank, Info, MixVolumes()).Schedule(request);
         return SoundEventScheduler.ToJson(schedule);
+    }
+
+    /// <summary>
+    /// Returns a sound's length and loop region, or null when it does not exist. Compiled sounds are read from their
+    /// header, so scheduling does not have to decode long files; source files are decoded (and cached).
+    /// </summary>
+    public SoundFileInfo? Info(string path)
+    {
+        var key = path.Replace('\\', '/').Trim();
+        lock (gate)
+        {
+            if (infos.TryGetValue(key, out var known))
+                return known;
+            if (decoded.TryGetValue(key, out var cached))
+                return cached?.Info;
+        }
+
+        SoundFileInfo? info;
+        if (FindSource(key) is not null)
+            info = Decode(key)?.Info;
+        else
+        {
+            var compiled = key.EndsWith("_c", StringComparison.OrdinalIgnoreCase) ? key : Path.ChangeExtension(key, ".vsnd") + "_c";
+            try
+            {
+                info = index.TryReadBytes(compiled) is { } bytes ? SoundDecoder.ReadCompiledInfo(bytes) : null;
+            }
+            catch (InvalidDataException)
+            {
+                info = null;
+            }
+        }
+
+        lock (gate)
+            infos[key] = info;
+        return info;
     }
 
     /// <summary>Returns the decoded sound for a vsnd path (source first, then compiled), or null when none exists.</summary>

@@ -191,13 +191,21 @@ class PreviewController(QObject):
         self._busy = True
         self._pool.start(_Job(lambda: self._simulate(request), self._generation, self._relay))
 
-    def _simulate(self, request: dict) -> dict:
-        """Runs on the pool's single thread: the session and the sound cache are only touched here."""
+    def _open_session(self) -> None:
         if self._session is None:
             from core.bridge.core import CoreBridge
 
             self._session = CoreBridge.instance().create_sound_preview_session(**_session_paths())
-        schedule = self._session.schedule(request)
+
+    def _simulate(self, request: dict) -> tuple[str, dict]:
+        """Runs on the pool's single thread: the session and the sound cache are only touched there.
+
+        Scheduling only reads file lengths, so the timeline appears at once; the sounds are decoded by a second job.
+        """
+        self._open_session()
+        return "schedule", self._session.schedule(request)
+
+    def _decode(self, schedule: dict) -> tuple[str, dict]:
         unreadable = []
         for instance in schedule["instances"]:
             path = instance["file"]
@@ -219,18 +227,28 @@ class PreviewController(QObject):
             if self._sounds.get(path) is None and path not in unreadable:
                 unreadable.append(path)
         schedule["unreadable"] = unreadable
-        return schedule
+        return "decoded", schedule
 
     def _on_done(self, generation: int, result) -> None:
         if generation != self._generation:
             return
-        self._busy = False
         if isinstance(result, Exception):
+            self._busy = False
             self.error = _describe_error(result)
             self.schedule = None
             self.message_changed.emit("")
             self.schedule_changed.emit(None)
             return
+        stage, result = result
+        if stage == "schedule" and any(instance["file"] not in self._sounds for instance in result["instances"]):
+            # Show the timeline now; audio follows once the new files are decoded.
+            self.schedule = result
+            self.schedule_changed.emit(result)
+            self._pool.start(_Job(lambda: self._decode(result), generation, self._relay))
+            return
+        self._busy = False
+        if stage == "schedule":
+            result["unreadable"] = [path for path in dict.fromkeys(i["file"] for i in result["instances"]) if self._sounds.get(path) is None]
         self.schedule = result
         self._all_voices = self._voices(result)
         self._apply_lane_flags()

@@ -210,6 +210,43 @@ public sealed class SoundEventPreviewTests
     }
 
     [Test]
+    public async Task CompiledSoundHeaderGivesTheDecodedLengthAndLoop()
+    {
+        // Compares header-only info against full decoding across the installed game's sounds.
+        if (Hammer5Tools.Core.IO.Domain.Cs2InstallLocator.TryLocate() is not { } root
+            || Path.Combine(root, "game", "csgo", "pak01_dir.vpk") is not { } vpk || !File.Exists(vpk))
+            return;
+        using var index = new Hammer5Tools.Core.IO.Vpk.VpkIndex();
+        index.MountVpk(vpk);
+        var files = index.EnumerateEntries([".vsnd"]).Select(entry => entry.Path + "_c").Where((_, i) => i % 97 == 0).Take(150).ToList();
+        var checkedFiles = 0;
+        var mismatches = new List<string>();
+        foreach (var file in files)
+        {
+            var bytes = index.TryReadBytes(file)!;
+            DecodedSound sound;
+            try
+            {
+                sound = SoundDecoder.Decode(bytes, ".vsnd_c");
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+            checkedFiles++;
+            var info = SoundDecoder.ReadCompiledInfo(bytes);
+            var frame = 1.0 / sound.SampleRate;
+            if (Math.Abs(info.Seconds - sound.Info.Seconds) > 2 * frame
+                || info.LoopStart != sound.Info.LoopStart
+                || (info.LoopEnd is { } end && Math.Abs(end - sound.Info.LoopEnd!.Value) > 2 * frame))
+                mismatches.Add($"{file}: header {info} decoded {sound.Info}");
+        }
+
+        await Assert.That(checkedFiles).IsGreaterThan(50);
+        await Assert.That(mismatches).IsEmpty();
+    }
+
+    [Test]
     public async Task WithoutADistanceCurveTheVolumeDoesNotFallOff()
     {
         var bank = new SoundEventBank();

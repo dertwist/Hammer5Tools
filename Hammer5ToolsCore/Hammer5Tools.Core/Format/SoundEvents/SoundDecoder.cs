@@ -55,6 +55,24 @@ public static class SoundDecoder
         _ => throw new InvalidDataException($"Unsupported sound file '{extension}'."),
     };
 
+    /// <summary>Reads a compiled vsnd's length and loop region from its header, without decoding the audio.</summary>
+    /// <exception cref="InvalidDataException">The data is not a vsnd with audio data.</exception>
+    public static SoundFileInfo ReadCompiledInfo(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var resource = new Resource();
+        resource.Read(stream);
+        if (resource.DataBlock is not Sound sound || sound.StreamingDataSize == 0 || sound.SampleRate == 0)
+            throw new InvalidDataException("The resource is not a vsnd with audio data.");
+
+        double rate = sound.SampleRate;
+        var seconds = sound.SampleCount > 0 ? sound.SampleCount / rate : sound.Duration;
+        if (sound.LoopStart < 0)
+            return new SoundFileInfo(seconds, null, null);
+        var loopEnd = sound.LoopEnd > sound.LoopStart ? sound.LoopEnd / rate : seconds;
+        return new SoundFileInfo(seconds, sound.LoopStart / rate, loopEnd);
+    }
+
     private static DecodedSound DecodeCompiled(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes, writable: false);
