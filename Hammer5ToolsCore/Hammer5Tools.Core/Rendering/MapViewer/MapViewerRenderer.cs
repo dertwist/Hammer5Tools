@@ -1,0 +1,513 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+using OpenTK;
+using OpenTK.Graphics.OpenGL;
+
+using ValveResourceFormat;
+using ValveResourceFormat.Blocks;
+using ValveResourceFormat.CompiledShader;
+using ValveResourceFormat.IO;
+using ValveResourceFormat.Renderer;
+using ValveResourceFormat.Renderer.Editor;
+using ValveResourceFormat.Renderer.Editor.Entities;
+using ValveResourceFormat.Renderer.Editor.Picking;
+using ValveResourceFormat.Renderer.Editor.Selection;
+using ValveResourceFormat.Renderer.Editor.ToolRender;
+using ValveResourceFormat.Renderer.Materials;
+using ValveResourceFormat.Renderer.SceneNodes;
+using ValveResourceFormat.ResourceTypes;
+using ValveResourceFormat.Utils;
+
+using VrfRenderer = ValveResourceFormat.Renderer.Renderer;
+
+namespace Hammer5Tools.Core.Rendering.MapViewer;
+
+/// <summary>How the viewer shades the scene.</summary>
+internal enum MapViewerShading
+{
+    /// <summary>Materials with default lighting.</summary>
+    Lit,
+
+    /// <summary>Material colour without lighting.</summary>
+    Unlit,
+
+    /// <summary>Triangle edges.</summary>
+    Wireframe,
+}
+
+/// <summary>The camera and options for one frame. Positions are in map (Source) space.</summary>
+internal sealed record MapViewerFrame(
+    int Framebuffer,
+    int Width,
+    int Height,
+    Vector3 Eye,
+    Vector3 Target,
+    MapViewerShading Shading = MapViewerShading.Lit,
+    bool ShowGrid = true,
+    float GridStep = 16,
+    int LoadBudgetMilliseconds = 12,
+    (int X, int Y)? Pick = null,
+    bool CompleteTextures = false,
+    bool ShowToolMaterials = false);
+
+/// <summary>What a frame did: load progress, the owners under any pick that completed, and VRF warnings logged since the last frame.</summary>
+internal sealed record MapViewerFrameResult(int Loaded, int Total, IReadOnlyList<Guid?> Picks, IReadOnlyList<string> Messages);
+
+/// <summary>
+/// Draws a <see cref="MapViewerScene"/> with VRF's renderer into a framebuffer of an OpenGL 4.6 context owned
+/// by the caller, such as a Qt <c>QOpenGLWidget</c>. Every member must run on the thread where that context is
+/// current. Uploading a scene is spread over frames, so the host stays responsive while a map loads.
+/// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "GPU objects are released by Dispose with the owning context current.")]
+internal sealed partial class MapViewerRenderer : IDisposable
+{
+    private sealed class Bindings : IBindingsContext
+    {
+        private readonly IntPtr openGl = LoadLibrary("opengl32.dll");
+
+        public IntPtr GetProcAddress(string procName)
+        {
+            // wglGetProcAddress returns small sentinels for OpenGL 1.1 entry points, which opengl32 exports itself.
+            var address = WglGetProcAddress(procName);
+            return address is 0 or 1 or 2 or 3 or -1 ? GetExport(openGl, procName) : address;
+        }
+    }
+
+    private readonly MapViewerLog log = new();
+    private readonly GameFileLoader files;
+    private readonly RendererContext context;
+    private readonly GraphicsContext graphics;
+    private readonly VrfRenderer renderer;
+    private readonly HammerEntityVisuals toolVisuals;
+    private readonly InfiniteGrid grid;
+    private readonly ScenePicker picker;
+    private readonly TextRenderer text;
+    private readonly SelectionSet selection = new();
+    private readonly SelectionVisuals selectionVisuals;
+    private readonly ToolsPass tools;
+    private readonly ToolGeometry overlay = new();
+    private readonly Framebuffer hdr;
+    private readonly Framebuffer output;
+    private readonly RenderTexture environment;
+    private readonly List<Resource> resources = [];
+    private readonly Dictionary<uint, Guid> owners = [];
+    private readonly Dictionary<Guid, List<SceneNode>> nodesByOwner = [];
+    private readonly List<Guid?> picks = [];
+    private readonly List<SceneNode> toolNodes = [];
+    private bool toolsShown;
+    private IEnumerator<int>? loading;
+    private int loaded;
+    private long uploads;
+    private readonly List<string> uploadedMeshes = [];
+    private int total;
+    private MapViewerShading? shading;
+    private HashSet<Guid> selected = [];
+
+    /// <summary>Creates the renderer; an OpenGL 4.6 core context must be current on the calling thread.</summary>
+    /// <param name="gameDirectory">The CS2 <c>game</c> directory to mount.</param>
+    /// <param name="addon">The addon whose compiled files take priority, or empty for none.</param>
+    public MapViewerRenderer(string gameDirectory, string addon)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameDirectory);
+        GL.LoadBindings(new Bindings());
+        files = OpenFiles(gameDirectory, addon ?? "");
+        try
+        {
+            context = new RendererContext(files, log);
+            graphics = context.Device.CreateContext();
+            graphics.Begin();
+            renderer = new VrfRenderer(context);
+            text = new TextRenderer(context, renderer.Camera);
+            hdr = Framebuffer.Prepare("Map viewer HDR", 4, 4, 4, ImageFormat.RGBA16161616F, ImageFormat.D32);
+            output = Framebuffer.Prepare("Map viewer output", 4, 4, 0, ImageFormat.RGBA8888, null);
+            hdr.Initialize();
+            output.Initialize();
+            toolVisuals = new HammerEntityVisuals(files, log);
+            selectionVisuals = new SelectionVisuals(selection, toolVisuals, new ToolsVisibility(), context);
+            tools = new ToolsPass(context, hdr);
+            renderer.MainFramebuffer = hdr;
+            renderer.Scene.Initialize();
+            renderer.Settings.EnableOcclusionCulling = false;
+            renderer.Settings.FogEnabled = false;
+            renderer.Postprocess.Load(0);
+            renderer.Initialize();
+            renderer.LoadRendererResources();
+            using var environmentStream = typeof(VrfRenderer).Assembly.GetManifestResourceStream("Renderer.Resources.sky_furnace.vtex_c")
+                ?? throw new InvalidDataException("VRF's default environment texture is missing.");
+            using var environmentResource = new Resource { FileName = "h5t-default-environment.vtex_c" };
+            environmentResource.Read(environmentStream);
+            VrfRenderer.LoadDefaultLighting(renderer.Scene, environmentResource);
+            environment = renderer.Scene.LightingInfo.EnvMaps.Single().EnvMapTexture;
+            grid = new InfiniteGrid(context);
+            picker = new ScenePicker(context, result =>
+                picks.Add(owners.TryGetValue(result.Pixel.ObjectId, out var owner) ? owner : null));
+        }
+        catch
+        {
+            selectionVisuals?.Delete();
+            tools?.Dispose();
+            hdr?.Delete();
+            output?.Delete();
+            renderer?.Dispose();
+            environment?.Delete();
+            context?.Dispose();
+            files.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Whether the last shown scene has finished uploading.</summary>
+    public bool IsLoaded => loading is null;
+
+    /// <summary>Replaces the drawn scene; uploading happens over the following <see cref="Render"/> calls.</summary>
+    public void Show(MapViewerScene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        graphics.Begin();
+        selection.Clear();
+        selected = [];
+        renderer.Scene.Clear();
+        foreach (var resource in resources)
+        {
+            resource.Dispose();
+        }
+
+        resources.Clear();
+        owners.Clear();
+        nodesByOwner.Clear();
+        picks.Clear();
+        toolNodes.Clear();
+        foreach (var name in uploadedMeshes)
+        {
+            context.MeshBufferCache.DeleteVertexIndexBuffers(name);
+        }
+
+        uploadedMeshes.Clear();
+        loaded = 0;
+        total = scene.ItemCount;
+        loading?.Dispose();
+        loading = Load(scene).GetEnumerator();
+    }
+
+    /// <summary>Outlines the nodes owned by <paramref name="ids"/>, replacing the previous selection.</summary>
+    public void Select(IEnumerable<Guid> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        selected = [.. ids];
+        ApplySelection();
+    }
+
+    private void ApplySelection()
+    {
+        selection.Clear();
+        foreach (var id in selected)
+        {
+            foreach (var node in nodesByOwner.GetValueOrDefault(id) ?? [])
+            {
+                selection.Select(node);
+            }
+        }
+    }
+
+    private IEnumerable<int> Load(MapViewerScene scene)
+    {
+        foreach (var mesh in scene.Meshes)
+        {
+            var material = context.MaterialLoader.GetMaterial(mesh.Material, []);
+            var buffers = new VBIB { Resource = null! };
+            buffers.VertexBuffers.Add(new VBIB.OnDiskBufferData
+            {
+                ElementCount = (uint)mesh.Vertices.Length,
+                ElementSizeInBytes = (uint)MapViewerVertex.InputLayout.Stride,
+                Data = MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()).ToArray(),
+                InputLayoutFields = MapViewerVertex.InputLayout.Fields(),
+            });
+            buffers.IndexBuffers.Add(new VBIB.OnDiskBufferData
+            {
+                ElementCount = (uint)mesh.Indices.Length,
+                ElementSizeInBytes = 4,
+                Data = MemoryMarshal.AsBytes(mesh.Indices.AsSpan()).ToArray(),
+                InputLayoutFields = [],
+            });
+            // VRF's mesh buffer cache is keyed by name, so every upload needs its own, across scenes too.
+            var name = $"h5t-map-viewer/{++uploads}/{mesh.Name}";
+            uploadedMeshes.Add(name);
+            var renderable = RenderableMesh.CreateMesh(name, material, buffers, new AABB(mesh.Minimum, mesh.Maximum), context);
+            var node = new MeshSceneNode(renderer.Scene, renderable);
+            // VRF draws tool materials (clip, trigger, nodraw) opaque, where Hammer shows them see-through.
+            if (mesh.Material.StartsWith("materials/tools/", StringComparison.OrdinalIgnoreCase))
+            {
+                node.Visible = toolsShown;
+                toolNodes.Add(node);
+            }
+
+            Add(mesh.Owner, node);
+            yield return ++loaded;
+        }
+
+        var models = new Dictionary<string, Model?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var placement in scene.Models)
+        {
+            if (!models.TryGetValue(placement.Model, out var model))
+            {
+                var resource = placement.Model.EndsWith("_c", StringComparison.OrdinalIgnoreCase)
+                    ? files.LoadFile(placement.Model) : files.LoadFileCompiled(placement.Model);
+                if (resource is not null)
+                {
+                    resources.Add(resource);
+                }
+
+                models[placement.Model] = model = resource?.DataBlock as Model;
+            }
+
+            if (model is not null)
+            {
+                Add(placement.Owner, new ModelSceneNode(renderer.Scene, model, placement.MaterialGroup, isWorldPreview: true)
+                {
+                    Transform = placement.Transform,
+                    TintAlpha = placement.Tint,
+                });
+            }
+            else
+            {
+                AddMarker(placement.Owner, placement.Transform.Translation);
+            }
+
+            yield return ++loaded;
+        }
+
+        foreach (var marker in scene.Markers)
+        {
+            AddMarker(marker.Owner, marker.Origin);
+            yield return ++loaded;
+        }
+
+        renderer.Scene.UpdateNodeIndices();
+        foreach (var (owner, nodes) in nodesByOwner)
+        {
+            foreach (var node in nodes)
+            {
+                owners[node.Id] = owner;
+            }
+        }
+
+        renderer.Scene.Initialize();
+        ApplySelection();
+    }
+
+    private void AddMarker(Guid owner, Vector3 origin)
+    {
+        var node = new ToolSceneNode(renderer.Scene) { Transform = Matrix4x4.CreateTranslation(origin) };
+        node.Draw(draw =>
+        {
+            draw.PushRenderMode(ToolRenderMode.Shaded);
+            draw.DrawBoxFaces(new Vector3(-MapViewerScene.MarkerExtent), new Vector3(MapViewerScene.MarkerExtent), new Color32(220, 120, 255, 255));
+            draw.PopRenderMode();
+        });
+        Add(owner, node);
+    }
+
+    private void Add(Guid owner, SceneNode node)
+    {
+        renderer.Scene.Add(node, false);
+        if (!nodesByOwner.TryGetValue(owner, out var list))
+        {
+            nodesByOwner[owner] = list = [];
+        }
+
+        list.Add(node);
+    }
+
+    private static float SrgbToLinear(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+
+    /// <summary>Uploads more of the scene within the frame's budget, then renders it into the frame's framebuffer.</summary>
+    public MapViewerFrameResult Render(MapViewerFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        var width = Math.Max(1, frame.Width);
+        var height = Math.Max(1, frame.Height);
+        graphics.Begin();
+        if (loading is not null)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < frame.LoadBudgetMilliseconds)
+            {
+                if (!loading.MoveNext())
+                {
+                    loading.Dispose();
+                    loading = null;
+                    break;
+                }
+            }
+        }
+
+        // VRF tracks GL state behind its own cache; the host (Qt) shares this context, so restore a known baseline.
+        GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
+        GL.ClearDepth(0);
+        GL.DepthFunc(DepthFunction.Greater);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.ColorMask(true, true, true, true);
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(TriangleFace.Back);
+        GL.FrontFace(FrontFaceDirection.Ccw);
+        GL.Disable(EnableCap.Blend);
+        GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        GL.Disable(EnableCap.StencilTest);
+        GL.Disable(EnableCap.ScissorTest);
+        GL.Disable(EnableCap.PolygonOffsetFill);
+        GL.Disable(EnableCap.DepthClamp);
+        GL.Enable(EnableCap.Multisample);
+        GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        GraphicsContext.RenderState.Apply(RenderState.Default);
+        hdr.Resize(width, height);
+        output.Resize(width, height);
+        picker.Resize(width, height);
+        if (frame.Pick is { } pick && loading is null)
+        {
+            picker.Request(new PickRequest(Math.Clamp(pick.X, 0, width - 1), Math.Clamp(pick.Y, 0, height - 1), PickIntent.Select));
+        }
+
+        // Hammer's viewport grey; the HDR target holds linear colour, so decode the sRGB value first.
+        var background = SrgbToLinear(0.24f);
+        hdr.ClearColor = new OpenTK.Mathematics.Color4(background, background, background, 1);
+        renderer.Camera.SetViewportSize(width, height);
+        renderer.Camera.SetLocation(frame.Eye);
+        renderer.Camera.LookAt(frame.Target);
+        renderer.Camera.RecalculateMatrices();
+        renderer.Skybox2D = null;
+        renderer.IsWireframe = frame.Shading == MapViewerShading.Wireframe;
+        if (toolsShown != frame.ShowToolMaterials)
+        {
+            toolsShown = frame.ShowToolMaterials;
+            foreach (var node in toolNodes)
+            {
+                node.Visible = toolsShown;
+            }
+        }
+
+        if (shading != frame.Shading)
+        {
+            shading = frame.Shading;
+            renderer.ViewBuffer!.Data.RenderMode = RenderModes.GetShaderId(frame.Shading == MapViewerShading.Unlit ? "FullBright" : "Default");
+            renderer.Postprocess.Enabled = renderer.ViewBuffer.Data.RenderMode == 0;
+        }
+
+        // Interactive views let VRF stream texture mips in over the following frames; a one-off render waits for them.
+        context.TextureStreaming.Mode = frame.CompleteTextures ? TextureStreamingMode.Immediate : TextureStreamingMode.Timesliced;
+        renderer.DeltaTime = 1f / 60f;
+        renderer.Uptime += renderer.DeltaTime;
+        renderer.PerfStats.MarkFrameBegin();
+        try
+        {
+            renderer.Update(new Scene.UpdateContext { Camera = renderer.Camera, TextRenderer = text, Timestep = renderer.DeltaTime });
+            var draw = new Scene.RenderContext
+            {
+                Scene = renderer.Scene,
+                Camera = renderer.Camera,
+                Framebuffer = hdr,
+                Textures = renderer.Textures,
+            };
+            // The selection outline reads the resolved scene depth.
+            renderer.ForceResolveSceneDepth = !selection.IsEmpty;
+            if (loading is null)
+            {
+                picker.Render(renderer, draw);
+            }
+
+            renderer.Render(draw);
+            if (frame.ShowGrid)
+            {
+                // VRF's fine grid spacing is 15 units; rescale its coordinate frame to the requested step.
+                var scale = MathF.Max(1f, frame.GridStep) / 15f;
+                var view = renderer.ViewBuffer!.Data;
+                view.WorldToView = Matrix4x4.CreateScale(scale) * renderer.Camera.CameraViewMatrix;
+                view.CameraPosition = renderer.Camera.Location / scale;
+                renderer.ViewBuffer.Update();
+                hdr.Bind(FramebufferTarget.Framebuffer);
+                GL.Viewport(0, 0, width, height);
+                grid.Render();
+                renderer.Camera.SetViewConstants(view);
+                renderer.ViewBuffer.Update();
+            }
+
+            // Post-processes the scene into output and draws the selection outline over it.
+            overlay.Clear();
+            tools.Render(renderer, output, selectionVisuals, overlay, text);
+            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, output.FboHandle);
+            GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, frame.Framebuffer);
+            GL.BlitFramebuffer(0, 0, width, height, 0, 0, width, height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+            picker.DispatchResults();
+        }
+        finally
+        {
+            renderer.PerfStats.MarkFrameEnd();
+            GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.NegativeOneToOne);
+            GL.ClearDepth(1);
+            GL.DepthRange(0.0, 1.0);
+            GL.DepthFunc(DepthFunction.Less);
+            GL.DepthMask(true);
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, frame.Framebuffer);
+            GL.BindVertexArray(0);
+            GL.UseProgram(0);
+            GL.Disable(EnableCap.DepthTest);
+            GL.Disable(EnableCap.Blend);
+            GL.Disable(EnableCap.CullFace);
+        }
+
+        var result = new MapViewerFrameResult(loaded, total, [.. picks], log.Drain());
+        picks.Clear();
+        return result;
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        graphics.Begin();
+        loading?.Dispose();
+        selectionVisuals.Delete();
+        tools.Dispose();
+        overlay.Delete();
+        picker.Delete();
+        renderer.Scene.Clear();
+        foreach (var resource in resources)
+        {
+            resource.Dispose();
+        }
+
+        hdr.Delete();
+        output.Delete();
+        renderer.Dispose();
+        environment.Delete();
+        context.Dispose();
+        files.Dispose();
+    }
+
+    private static GameFileLoader OpenFiles(string gameDirectory, string addon)
+    {
+        var game = Path.GetFullPath(gameDirectory);
+        var addonFolder = Path.Combine(game, "csgo_addons", addon);
+        var hasAddon = addon.Length > 0 && Directory.Exists(addonFolder);
+        // VRF mounts the game from the gameinfo above the "current file"; the file itself need not exist.
+        var loader = new GameFileLoader(null, Path.Combine(hasAddon ? addonFolder : Path.Combine(game, "csgo"), "h5t-map-viewer.vmdl_c"));
+        if (hasAddon)
+        {
+            loader.AddDiskPathToSearch(addonFolder);
+        }
+
+        return loader;
+    }
+
+    [LibraryImport("opengl32.dll", EntryPoint = "wglGetProcAddress", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr WglGetProcAddress(string name);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetProcAddress", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr GetExport(IntPtr module, string name);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "LoadLibraryW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial IntPtr LoadLibrary(string name);
+}

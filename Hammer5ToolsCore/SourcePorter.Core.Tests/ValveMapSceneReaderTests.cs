@@ -2,6 +2,7 @@ using System.Numerics;
 
 using Datamodel;
 using Hammer5Tools.Core.Format.Vmap;
+using Hammer5Tools.Core.Rendering.MapViewer;
 using DM = Datamodel.Datamodel;
 
 namespace SourcePorter.Core.Tests;
@@ -42,6 +43,45 @@ public sealed class ValveMapSceneReaderTests
             Assert.Equal("smartprops/example.vsmart", smartProp.File);
             Assert.Equal(4f, smartProp.Variables["length"]);
             Assert.Equal("models/fence.vmdl", smartProp.Variables["column"]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MapViewerScene_ties_every_drawn_item_to_its_outliner_row()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"h5t_vmap_scene_{Guid.NewGuid():N}");
+        var maps = Path.Combine(directory, "maps");
+        Directory.CreateDirectory(maps);
+        try
+        {
+            WriteMap(Path.Combine(maps, "target.vmap"));
+            WritePrefabHost(Path.Combine(maps, "host.vmap"), "maps/target.vmap");
+
+            var map = MapViewerScene.Prepare(Path.Combine(maps, "target.vmap"));
+            var rows = map.Outline.Children;
+            var brush = Assert.Single(rows, row => row.ClassName == "CMapMesh");
+            var group = Assert.Single(rows, row => row.ClassName == "CMapGroup");
+            var prop = Assert.Single(group.Children, row => row.EntityClass == "prop_static");
+            var smart = Assert.Single(group.Children, row => row.ClassName == "CMapSmartProp");
+            Assert.Equal("example", smart.Label);
+
+            Assert.Equal(brush.Id, Assert.Single(map.Meshes).Owner);
+            Assert.Equal(prop.Id, Assert.Single(map.Models).Owner);
+            // The .vsmart is missing, so the SmartProp is drawn as a pickable box and reported.
+            Assert.Equal(smart.Id, Assert.Single(map.Markers).Owner);
+            Assert.Contains(map.Diagnostics, message => message.Contains("smartprops/example.vsmart", StringComparison.Ordinal));
+
+            // Everything a prefab expands to belongs to the prefab's own row.
+            var host = MapViewerScene.Prepare(Path.Combine(maps, "host.vmap"));
+            var prefab = Assert.Single(host.Outline.Children);
+            Assert.Equal("target", prefab.Label);
+            Assert.All(host.Meshes, mesh => Assert.Equal(prefab.Id, mesh.Owner));
+            Assert.All(host.Models, model => Assert.Equal(prefab.Id, model.Owner));
+            Assert.Equal(new Vector3(200, 0, 32), host.Meshes[0].Minimum);
         }
         finally
         {

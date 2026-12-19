@@ -36,3 +36,22 @@ path, ...)` returns `0` with the binary `H5PC` layout (u16 version, u16 channels
 u32 rate, i64 frames, i64 loopStart (-1 none), i64 loopEnd, u32 data offset,
 float32 interleaved samples), `1` with an empty buffer when the sound is not
 found, or a negative status with a JSON error.
+
+The map viewer adds additive UTF-8 JSON request / JSON response exports
+(`ViewerApi.cs`); the ABI version is unchanged. `h5t_viewer_prepare_json`
+(`path`) reads and flattens a source VMAP without OpenGL, so it may run on a
+worker thread, and returns a `scene` handle, the `outline` node tree (`id`,
+`class`, `label`, optional `entityClass`, `targetName`, `hidden`, `origin`,
+`properties`, `children`), framing `bounds`, item counts and `diagnostics`.
+`h5t_viewer_release_scene_json` frees a scene that will not be shown. The other
+exports need the caller's OpenGL 4.6 core context current on the calling
+thread: `h5t_viewer_create_json` (`gameDirectory`, optional `addon`) returns a
+`viewer` handle; `h5t_viewer_show_json` (`viewer`, `scene`) hands the scene to
+the viewer; `h5t_viewer_render_json` (`viewer`, `framebuffer`, `width`,
+`height`, `eye`, `target`, optional `shading` lit/unlit/wireframe, `grid`,
+`gridStep`, `budgetMs`, `pick` `[x, y]`, `completeTextures`, `tools`) uploads
+part of the scene, draws a frame into the framebuffer and returns `loaded`,
+`total`, `picks` (outline ids, `null` for empty space; a pick resolves a frame
+or more after its request) and renderer `messages`; `h5t_viewer_select_json`
+(`viewer`, `ids`) outlines what those nodes draw; `h5t_viewer_destroy_json`
+releases the viewer.
