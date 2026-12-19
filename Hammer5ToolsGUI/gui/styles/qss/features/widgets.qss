@@ -194,13 +194,13 @@ QToolButton#utilities_button {
     padding-right: 10px;
 }
 
-/* Bottom bar labels: smaller and softer than regular buttons, full contrast on hover. */
+/* Bottom bar labels: 9 pt, semibold, full contrast. */
 QPushButton#preferences_button,
 QPushButton#Launch_Addon_Button,
 QToolButton#utilities_button,
 QComboBox#ComboBoxSelectAddon {
-    font: 500 9pt "Segoe UI";
-    color: @text_muted;
+    font: 600 9pt "Segoe UI";
+    color: @text;
 }
 QPushButton#preferences_button:hover,
 QPushButton#Launch_Addon_Button:hover,
