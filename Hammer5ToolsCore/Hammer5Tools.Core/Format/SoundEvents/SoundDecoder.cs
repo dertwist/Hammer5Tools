@@ -81,7 +81,10 @@ public static class SoundDecoder
 
     private static DecodedSound DecodeMp3(byte[] bytes, uint sampleCount = 0)
     {
-        using var stream = new MemoryStream(bytes, writable: false);
+        // Decode without the gapless tag so the decoder trims nothing, then trim exactly what the tag says.
+        var tag = ReadGaplessTag(bytes);
+        var input = tag is { } found ? [.. bytes.AsSpan(0, found.Offset), .. bytes.AsSpan(found.Offset + found.Length)] : bytes;
+        using var stream = new MemoryStream(input, writable: false);
         using var file = new MpegFile(stream);
         var samples = new List<float>(1 << 16);
         var buffer = new float[1 << 14];
@@ -89,26 +92,69 @@ public static class SoundDecoder
         while ((read = file.ReadSamples(buffer, 0, buffer.Length)) > 0)
             samples.AddRange(buffer.AsSpan(0, read));
 
-        // A LAME-tagged file is played gaplessly in game: the decoder's own delay is skipped, as ffmpeg does too.
-        var skip = HasLameTag(bytes) ? Math.Min(Mp3DecoderDelay * file.Channels, samples.Count) : 0;
+        var channels = Math.Max(file.Channels, 1);
+        var frames = samples.Count / channels;
+        // A tagged file plays gaplessly, as in game: skip the encoder delay plus the decoder's own delay.
+        var skip = tag is { } gapless ? Math.Min(gapless.Delay + Mp3DecoderDelay, frames) : 0;
+        var length = frames - skip;
+        if (tag is { } info && info.Frames > 0)
+            length = Math.Min(length, info.Frames * info.SamplesPerFrame - info.Delay - info.Padding);
         // The game plays no more than the sample count the compiled sound declares.
-        var length = samples.Count - skip;
         if (sampleCount > 0)
-            length = (int)Math.Min(length, (long)sampleCount * file.Channels);
-        return new DecodedSound(file.SampleRate, file.Channels, [.. samples.GetRange(skip, length)]);
+            length = (int)Math.Min(length, sampleCount);
+        length = Math.Max(length, 0);
+        return new DecodedSound(file.SampleRate, channels, [.. samples.GetRange(skip * channels, length * channels)]);
     }
 
     private const int Mp3DecoderDelay = 529;
 
-    private static bool HasLameTag(ReadOnlySpan<byte> bytes)
+    private readonly record struct GaplessTag(int Offset, int Length, int Frames, int SamplesPerFrame, int Delay, int Padding);
+
+    private static readonly int[] Mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    private static readonly int[] Mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+    /// <summary>Finds the Xing/Info frame of an mp3 and its LAME-style encoder delay and padding, if any.</summary>
+    private static GaplessTag? ReadGaplessTag(ReadOnlySpan<byte> bytes)
     {
-        // The tag lives in the first frame: an "Xing"/"Info" header followed by the encoder name.
-        var head = bytes[..Math.Min(bytes.Length, 1024)];
-        var tag = head.IndexOf("Info"u8) is >= 0 and var info ? info : head.IndexOf("Xing"u8);
-        if (tag < 0)
-            return false;
-        var rest = head[tag..];
-        return rest.IndexOf("LAME"u8) >= 0 || rest.IndexOf("Lavc"u8) >= 0 || rest.IndexOf("Lavf"u8) >= 0;
+        var offset = 0;
+        if (bytes.Length >= 10 && bytes[..3].SequenceEqual("ID3"u8))
+            offset = 10 + ((bytes[6] & 0x7F) << 21 | (bytes[7] & 0x7F) << 14 | (bytes[8] & 0x7F) << 7 | (bytes[9] & 0x7F));
+        if (offset + 4 > bytes.Length)
+            return null;
+        var header = BinaryPrimitives.ReadUInt32BigEndian(bytes[offset..]);
+        var version = (int)(header >> 19) & 3;
+        var bitrateIndex = (int)(header >> 12) & 15;
+        var rateIndex = (int)(header >> 10) & 3;
+        if (header >> 21 != 0x7FF || version == 1 || ((header >> 17) & 3) != 1 || bitrateIndex is 0 or 15 || rateIndex == 3)
+            return null;
+        var mpeg1 = version == 3;
+        int[] rates = version switch { 3 => [44100, 48000, 32000], 2 => [22050, 24000, 16000], _ => [11025, 12000, 8000] };
+        var size = (mpeg1 ? 144 : 72) * (mpeg1 ? Mpeg1Bitrates : Mpeg2Bitrates)[bitrateIndex] * 1000 / rates[rateIndex] + (int)((header >> 9) & 1);
+        var mono = ((header >> 6) & 3) == 3;
+        var at = offset + 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+        if (at + 8 > bytes.Length || offset + size > bytes.Length
+            || !(bytes.Slice(at, 4).SequenceEqual("Xing"u8) || bytes.Slice(at, 4).SequenceEqual("Info"u8)))
+            return null;
+        var flags = BinaryPrimitives.ReadUInt32BigEndian(bytes[(at + 4)..]);
+        at += 8;
+        var frameCount = 0;
+        if ((flags & 1) != 0)
+        {
+            frameCount = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes[at..]);
+            at += 4;
+        }
+        at += ((flags & 2) != 0 ? 4 : 0) + ((flags & 4) != 0 ? 100 : 0) + ((flags & 8) != 0 ? 4 : 0);
+        // The encoder extension: a 9-byte encoder name, then delay and padding as two 12-bit numbers at byte 21.
+        var delay = 0;
+        var padding = 0;
+        if (at + 24 <= offset + size && (bytes.Slice(at, 4).SequenceEqual("LAME"u8) || bytes.Slice(at, 4).SequenceEqual("Lavc"u8)
+            || bytes.Slice(at, 4).SequenceEqual("Lavf"u8) || bytes.Slice(at, 4).SequenceEqual("L3.9"u8)))
+        {
+            delay = bytes[at + 21] << 4 | bytes[at + 22] >> 4;
+            padding = (bytes[at + 22] & 0x0F) << 8 | bytes[at + 23];
+        }
+
+        return new GaplessTag(offset, size, frameCount, mpeg1 ? 1152 : 576, delay, padding);
     }
 
     private static DecodedSound DecodeWave(byte[] bytes)
