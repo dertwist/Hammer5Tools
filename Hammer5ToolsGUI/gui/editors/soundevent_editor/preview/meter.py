@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -10,55 +9,12 @@ from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from gui.editors.soundevent_editor.audio_player import apply_meter_gradient
+from gui.editors.soundevent_editor.levels import FLOOR_DB, RELEASE_DB_PER_S, MeterChannel, meter_fraction
 from gui.editors.soundevent_editor.preview.controller import PreviewController
 from gui.styles import theme
 
-FLOOR_DB = -60.0
-RELEASE_DB_PER_S = 24.0  # bar fall-back after the signal drops
-HOLD_S = 1.5  # peak marker holds this long, then falls
-HOLD_FALL_DB_PER_S = 18.0
 GR_RANGE_DB = 20.0  # gain reduction bar full scale
 TICKS_DB = (-6, -12, -20, -40)
-
-
-def to_db(linear: float) -> float:
-    return 20 * math.log10(linear) if linear > 1e-6 else -120.0
-
-
-def meter_fraction(db: float) -> float:
-    """0 at the floor (-60 dBFS) .. 1 at 0 dBFS."""
-    return min(max((db - FLOOR_DB) / -FLOOR_DB, 0.0), 1.0)
-
-
-class MeterChannel:
-    """Ballistics of one bar: instant attack, linear release in dB, peak hold then fall, and an over latch."""
-
-    def __init__(self) -> None:
-        self.level_db = -120.0
-        self.hold_db = -120.0
-        self.max_db = -120.0  # highest peak since the last reset, shown as a number
-        self.clipped = False
-        self._hold_left = 0.0
-
-    def update(self, peak: float, dt: float) -> None:
-        db = to_db(peak)
-        self.level_db = max(db, self.level_db - RELEASE_DB_PER_S * dt)
-        if db >= self.hold_db:
-            self.hold_db, self._hold_left = db, HOLD_S
-        elif self._hold_left > 0:
-            self._hold_left -= dt
-        else:
-            self.hold_db -= HOLD_FALL_DB_PER_S * dt
-        self.max_db = max(self.max_db, db)
-        self.clipped |= peak > 1.0  # the output is clipped to full scale after the master compressor
-
-    @property
-    def active(self) -> bool:
-        return self.level_db > FLOOR_DB or self.hold_db > FLOOR_DB
-
-    def reset_clip(self) -> None:
-        self.clipped = False
-        self.max_db = self.level_db
 
 
 class OutputMeter(QWidget):
@@ -76,7 +32,8 @@ class OutputMeter(QWidget):
         self._last_tick = time.monotonic()
         self.setFixedWidth(self.WIDTH)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Output level after the master compressor (dBFS). The top light latches on overs: click to clear.")
+        self.setToolTip("Output true peak after the master compressor (dBFS), with its gain reduction in the thin bar.\n"
+                        "The top label turns into OVER above 0 dBFS and stays lit until clicked.")
         self._timer = QTimer(self, interval=33)
         self._timer.timeout.connect(self._tick)
         controller.playing_changed.connect(self._on_playing)
@@ -127,7 +84,7 @@ class OutputMeter(QWidget):
             if channel.hold_db > FLOOR_DB:
                 y = bar.bottom() - meter_fraction(channel.hold_db) * bar.height()
                 painter.fillRect(QRectF(bar.left(), max(y - 1, bar.top()), bar.width(), 2),
-                                 QColor(active.error if channel.hold_db >= -0.5 else active.warning))
+                                 QColor(active.error if channel.hold_db > 0 else active.warning))
         # Gain reduction hangs down from the top, 0..-20 dB over the full height.
         reduction = QRectF(23, bars.top(), 4, bars.height())
         painter.fillRect(reduction, QColor(active.surface))
@@ -137,12 +94,18 @@ class OutputMeter(QWidget):
         for db in TICKS_DB:
             y = bars.bottom() - meter_fraction(db) * bars.height()
             painter.drawLine(0, round(y), 2, round(y))
-        # Over light in the ruler row and the held maximum in the minimap row.
+        # The ruler row names the tap point and turns into the latched over light.
         clipped = any(channel.clipped for channel in self.channels)
-        light = QRectF(3, max(self._top / 2 - 4, 1), 18, 8)
-        painter.fillRect(light, QColor(active.error if clipped else active.surface))
         font = painter.font()
+        font.setPointSize(6)
+        font.setBold(True)
+        painter.setFont(font)
+        light = QRectF(1, 1, self.width() - 2, max(self._top - 2, 8))
+        painter.fillRect(light, QColor(active.error if clipped else active.surface))
+        painter.setPen(QColor(active.text if clipped else active.text_muted))
+        painter.drawText(light, Qt.AlignmentFlag.AlignCenter, "OVER" if clipped else "POST")
         font.setPointSize(7)
+        font.setBold(False)
         painter.setFont(font)
         painter.setPen(QColor(active.error if clipped else active.text_muted))
         peak = max(channel.max_db for channel in self.channels)

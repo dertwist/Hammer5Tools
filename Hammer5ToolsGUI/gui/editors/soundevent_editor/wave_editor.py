@@ -24,16 +24,17 @@ from PySide6.QtWidgets import (
     QToolBar, QToolButton, QSizePolicy, QMainWindow, QDockWidget,
     QPushButton, QStackedWidget,
 )
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal, QSize, QEvent
+from PySide6.QtCore import Qt, QUrl, Signal, QSize, QEvent
 from PySide6.QtGui import QKeySequence, QAction, QIcon, QPainter, QColor, QLinearGradient, QBrush, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 from gui.editors.soundevent_editor.audio_convert import (
-    decode_to_float, float_to_pcm16, pcm_to_float, peak_envelope,
+    decode_to_float, float_to_pcm16, pcm_to_float,
 )
 from gui.editors.soundevent_editor.audio_player import (
     DBInfoOverlay, apply_meter_gradient, meter_peak_color,
 )
+from gui.editors.soundevent_editor.levels import LevelMeterWidget, PlayerMeterFeed, meter_fraction
 from gui.widgets.explorer.main import Explorer
 from gui.settings.common import get_cs2_path, get_addon_name
 from gui.styles import theme
@@ -193,28 +194,15 @@ class _SelectViewBox(pg.ViewBox):
             super().mouseClickEvent(ev)
 
 
-class VerticalVUMeter(QWidget):
-    """Vertical dB level bar with a reference scale (0 dB top → -60 dB bottom).
-    Fast attack / slow release; a peak hold line marks recent maxima."""
+class VerticalVUMeter(LevelMeterWidget):
+    """Vertical true-peak bar with a reference scale (0 dB top → -60 dB bottom), a peak
+    hold line and a latched over light on top (also lit while the buffer exceeds full scale)."""
     _MARKS = [(0, "0"), (-6, "-6"), (-12, "-12"), (-20, "-20"), (-40, "-40"), (-60, "-60")]
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedWidth(56)
         self.setMinimumHeight(80)
-        self._level = 0.0
-        self._peak = 0.0
-
-    def reset(self):
-        self._level = 0.0
-        self._peak = 0.0
-        self.update()
-
-    def set_level(self, level):
-        level = max(0.0, min(1.0, level))
-        self._level = level if level > self._level else self._level * 0.75 + level * 0.25
-        self._peak = level if level >= self._peak else max(self._level, self._peak - 0.02)
-        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -223,8 +211,9 @@ class VerticalVUMeter(QWidget):
         colors = theme.get_theme()
         p.fillRect(r, QColor(colors.surface_raised))
 
-        pad_top, pad_bot = 8, 8
+        pad_top, pad_bot = 10, 8
         bar_x, bar_w = 6, 18
+        p.fillRect(bar_x, 1, bar_w, 6, QColor(colors.error) if self.over else theme.qcolor("#242428"))
         meter_h = r.height() - pad_top - pad_bot
         if meter_h <= 0:
             return
@@ -233,16 +222,17 @@ class VerticalVUMeter(QWidget):
         p.fillRect(bar_x, pad_top, bar_w, meter_h, theme.qcolor("#242428"))
 
         # filled level, growing up from the bottom
-        fill_h = int(self._level * meter_h)
+        fill_h = int(meter_fraction(self.channel.level_db) * meter_h)
         if fill_h > 0:
             grad = QLinearGradient(0, pad_top + meter_h, 0, pad_top)  # bottom→top
             apply_meter_gradient(grad)
             p.fillRect(bar_x, pad_top + meter_h - fill_h, bar_w, fill_h, QBrush(grad))
 
         # peak-hold line
-        peak_y = pad_top + int((1.0 - self._peak) * meter_h)
-        if self._peak > 0.0:
-            p.fillRect(bar_x, max(pad_top, peak_y - 1), bar_w, 2, meter_peak_color(self._peak))
+        hold = meter_fraction(self.channel.hold_db)
+        peak_y = pad_top + int((1.0 - hold) * meter_h)
+        if hold > 0.0:
+            p.fillRect(bar_x, max(pad_top, peak_y - 1), bar_w, 2, meter_peak_color(self.channel.hold_db))
 
         # reference scale: ticks + dB labels to the right of the bar
         font = p.font()
@@ -286,11 +276,7 @@ class AudioDocument(QWidget):
         self.player.positionChanged.connect(self._on_position)
         self.player.playbackStateChanged.connect(self._on_state)
 
-        self._vu_timer = QTimer(self)
-        self._vu_timer.setInterval(40)
-        self._vu_timer.timeout.connect(self._update_vu)
-        self._env = None
-        self._env_dur = 0.0
+        self.vu_feed = PlayerMeterFeed(self.player, self.vu, self)
 
     # UI
     def _make_actions(self):
@@ -575,6 +561,7 @@ class AudioDocument(QWidget):
         t = np.arange(len(self.samples)) / float(self.sr)
         self.curve.setData(t, self._mono())
         self._render_dirty = True
+        self.vu.set_buffer_over(float(np.abs(self.samples).max(initial=0.0)) > 1.0)
 
     # ---- selection / zoom ----
     def _sel(self):
@@ -748,7 +735,7 @@ class AudioDocument(QWidget):
             self._temp_wav = tf.name
         save_wav(self._temp_wav, self.samples, self.sr)
         self._render_dirty = False
-        self._env, self._env_dur = peak_envelope(self.samples, self.sr)
+        self.vu_feed.set_samples(self.samples, self.sr)
 
     def toggle_play(self):
         if self.player.playbackState() == QMediaPlayer.PlayingState:
@@ -765,12 +752,9 @@ class AudioDocument(QWidget):
         ensure_valid_audio_output(self.audio_out, context="WaveEditor")
         log_audio_playback(self.audio_out, context="WaveEditor")
         self.player.play()
-        self._vu_timer.start()
 
     def stop(self):
         self.player.stop()
-        self._vu_timer.stop()
-        self.vu.reset()
         self.playhead.setValue(0)
 
     def cleanup(self):
@@ -794,18 +778,6 @@ class AudioDocument(QWidget):
         playing = state == QMediaPlayer.PlayingState
         self.act_play.setText("Pause" if playing else "Play")
         self.act_play.setIcon(QIcon(_IC["pause"] if playing else _IC["play"]))
-        if state != QMediaPlayer.PlayingState:
-            self._vu_timer.stop()
-            self.vu.reset()
-
-    def _update_vu(self):
-        if self._env is None or self._env_dur <= 0:
-            self.vu.set_level(0.0)
-            return
-        idx = int((self.player.position() / 1000.0) / self._env_dur)
-        idx = max(0, min(idx, len(self._env) - 1))
-        db = 20.0 * np.log10(float(self._env[idx]) + 1e-6)
-        self.vu.set_level((db + 60.0) / 60.0)
 
     # ---- drag & drop ----
     def dragEnterEvent(self, event):

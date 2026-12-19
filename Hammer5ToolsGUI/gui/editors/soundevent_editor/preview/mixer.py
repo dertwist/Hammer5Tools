@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 import numpy
 from PySide6.QtCore import QIODevice
 
+from gui.editors.soundevent_editor.levels import TruePeak
+
 OUTPUT_RATE = 48000
 OUTPUT_CHANNELS = 2
 BYTES_PER_FRAME = OUTPUT_CHANNELS * 2
@@ -285,7 +287,8 @@ class MixerDevice(QIODevice):
         self._fade_left: int | None = None  # frames of stop fade remaining; None while playing
         self._previous: list[Voice] = []
         self._ahead = bytearray()  # mixed but not yet pulled by the sink
-        # (start, end, peak left, peak right, gain reduction dB) per mixed block, read by the level meter.
+        # (start, end, true peak left, true peak right, gain reduction dB) per mixed block, read by the level meter.
+        self._true_peak = TruePeak(OUTPUT_CHANNELS)
         self._levels: deque[tuple[float, float, float, float, float]] = deque(maxlen=512)
         self._epoch = 0  # bumped whenever mixed-ahead audio becomes stale
         self._running = True
@@ -307,6 +310,7 @@ class MixerDevice(QIODevice):
             self._fade_left = None
             self._ahead.clear()
             self._levels.clear()
+            self._true_peak.reset()
             self._epoch += 1
             self._wake.notify()
 
@@ -336,7 +340,7 @@ class MixerDevice(QIODevice):
         self._wake.notify()
 
     def levels(self, start: float, end: float) -> tuple[float, float, float]:
-        """Peak left, peak right (linear, before the final clip) and deepest gain reduction (dB) mixed in [start, end)."""
+        """True peak left, right (linear, before the final clip) and deepest gain reduction (dB) mixed in [start, end)."""
         left = right = reduction = 0.0
         with self._lock:
             for block_start, block_end, peak_left, peak_right, block_reduction in self._levels:
@@ -363,7 +367,7 @@ class MixerDevice(QIODevice):
                 total = VOICE_FADE_OUT * self.rate
                 mixed *= numpy.clip((fade_left - numpy.arange(frames, dtype=numpy.float32)) / total, 0, 1)[:, None]
             mixed = self._compressor.process(mixed)
-            peaks = numpy.abs(mixed).max(axis=0) if frames else (0.0, 0.0)
+            peaks = self._true_peak.peaks(mixed)
             level = (float(peaks[0]), float(peaks[1]), self._compressor.last_reduction_db)
             data = (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
             next_applied = {voice_key(voice): (voice.gain_left, voice.gain_right) for voice in voices}

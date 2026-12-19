@@ -10,22 +10,23 @@ from PySide6.QtGui import QIcon, QPainter, QColor, QLinearGradient, QBrush, QFon
 from gui.settings.common import set_settings_bool, get_settings_bool
 from gui.editors.soundevent_editor.ui_audio_player import Ui_Form
 from gui.editors.soundevent_editor.audio_convert import pcm_to_float, peak_envelope, start_decode
+from gui.editors.soundevent_editor.levels import LevelMeterWidget, PlayerMeterFeed, meter_fraction
 from gui.styles import theme
 from gui.other.audio_device import bind_audio_output_monitoring, ensure_valid_audio_output, log_audio_playback
 
 log = logging.getLogger(__name__)
 
 
-def compute_peak_envelope(file_or_path, frame_ms=30):
-    """Return (envelope, frame_seconds) for a PCM WAV, or (None, 0.0) if the
+def read_pcm_wav(file_or_path):
+    """Return (float samples (N, ch), sample rate) for a PCM WAV, or (None, 0) if the
     wave module can't read it (mp3, float WAV) and it needs a real decoder."""
     try:
         with wave.open(file_or_path, 'rb') as w:
             sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
             raw = w.readframes(w.getnframes())
-        return peak_envelope(pcm_to_float(raw, sw).reshape(-1, ch), sr, frame_ms)
+        return pcm_to_float(raw, sw).reshape(-1, ch), sr
     except Exception:
-        return None, 0.0
+        return None, 0
 
 
 def apply_meter_gradient(grad):
@@ -35,9 +36,9 @@ def apply_meter_gradient(grad):
     grad.setColorAt(1.0, theme.qcolor("#e63232"))
 
 
-def meter_peak_color(peak):
-    """Peak-hold marker: red once the signal is effectively clipping, amber below."""
-    return theme.qcolor("#ff5050" if peak >= 0.95 else "#ffd54f")
+def meter_peak_color(db):
+    """Peak-hold marker: red above full scale (a real over), amber below."""
+    return theme.qcolor("#ff5050" if db > 0 else "#ffd54f")
 
 
 class DBInfoOverlay(QFrame):
@@ -91,33 +92,12 @@ class DBInfoOverlay(QFrame):
             layout.addLayout(row)
 
 
-class VUMeter(QWidget):
-    """Horizontal dB level bar with decibel scale labels: green→yellow→red, fast attack / slow release."""
+class VUMeter(LevelMeterWidget):
+    """Horizontal true-peak bar with a dB scale and a latched over light at its right end."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(120, 22)
         self.setMaximumHeight(26)
-        self._level = 0.0  # 0..1 displayed (maps -60 dB .. 0 dB)
-        self._peak = 0.0
-        self._peak_decay = 0.0
-
-    def reset(self):
-        self._level = 0.0
-        self._peak = 0.0
-        self._peak_decay = 0.0
-        self.update()
-
-    def set_level(self, level):
-        level = max(0.0, min(1.0, level))
-        # fast attack, slow release — classic VU ballistics
-        self._level = level if level > self._level else self._level * 0.75 + level * 0.25
-        if level > self._peak:
-            self._peak = level
-            self._peak_decay = 0.0
-        else:
-            self._peak_decay += 0.05
-            self._peak = max(self._level, self._peak - self._peak_decay * 0.04)
-        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -129,7 +109,7 @@ class VUMeter(QWidget):
 
         meter_h = 9
         meter_y = 13
-        meter_w = r.width()
+        meter_w = r.width() - 8  # leaves room for the over light
 
         # Draw dB scale labels on top (-50, -40, -30, -20, -12, -6, 0)
         font = p.font()
@@ -152,16 +132,19 @@ class VUMeter(QWidget):
         p.fillRect(0, meter_y, meter_w, meter_h, theme.qcolor("#242428"))
 
         # Filled level bar
-        w = int(meter_w * self._level)
+        w = int(meter_w * meter_fraction(self.channel.level_db))
         if w > 0:
             grad = QLinearGradient(0, 0, meter_w, 0)
             apply_meter_gradient(grad)
             p.fillRect(0, meter_y, w, meter_h, QBrush(grad))
 
-        # Peak indicator line
-        peak_x = int(meter_w * self._peak)
-        if peak_x > 0 and peak_x <= meter_w:
-            p.fillRect(max(0, peak_x - 1), meter_y, 2, meter_h, meter_peak_color(self._peak))
+        # Peak hold line
+        peak_x = int(meter_w * meter_fraction(self.channel.hold_db))
+        if peak_x > 0:
+            p.fillRect(max(0, peak_x - 1), meter_y, 2, meter_h, meter_peak_color(self.channel.hold_db))
+
+        # Over light: latched above 0 dBFS until clicked
+        p.fillRect(meter_w + 2, meter_y, 6, meter_h, QColor(colors.error) if self.over else theme.qcolor("#242428"))
 
 
 class WaveformWidget(QWidget):
@@ -331,9 +314,7 @@ class AudioPlayer(QWidget):
         self.info_overlay = DBInfoOverlay(self)
         self.info_button.clicked.connect(self.toggle_info_overlay)
 
-        self.vu_timer = QTimer(self)
-        self.vu_timer.setInterval(40)
-        self.vu_timer.timeout.connect(self._update_vu)
+        self.vu_feed = PlayerMeterFeed(self.audio_player, self.vu_meter, self)
 
         self.init_ui()
         self.setup_connections()
@@ -396,8 +377,6 @@ class AudioPlayer(QWidget):
         self.update_play_button_icon()
         if state == QMediaPlayer.StoppedState and not self.loop_enabled:
             self.timer.stop()
-            self.vu_timer.stop()
-            self.vu_meter.reset()
 
     def toggle_play_pause(self):
         if self.audio_player.playbackState() == QMediaPlayer.PlayingState:
@@ -410,25 +389,10 @@ class AudioPlayer(QWidget):
         log_audio_playback(self.audio_output, context="AudioPlayer")
         self.audio_player.play()
         self.timer.start()
-        self.vu_timer.start()
 
     def pause_sound(self):
         self.audio_player.pause()
         self.timer.stop()
-        self.vu_timer.stop()
-        self.vu_meter.reset()
-
-    def _update_vu(self):
-        """Sample the precomputed envelope at the current playback position."""
-        if self._env is None or self._env_frame_dur <= 0:
-            self.vu_meter.set_level(0.0)
-            return
-        idx = int((self.audio_player.position() / 1000.0) / self._env_frame_dur)
-        idx = max(0, min(idx, len(self._env) - 1))
-        peak = float(self._env[idx])
-        # linear peak → dB → 0..1 over a -60..0 dB range
-        db = 20.0 * np.log10(peak + 1e-6)
-        self.vu_meter.set_level((db + 60.0) / 60.0)
 
     def update_play_button_icon(self):
         if self.audio_player.playbackState() == QMediaPlayer.PlayingState:
@@ -443,8 +407,7 @@ class AudioPlayer(QWidget):
         try:
             self.audio_player.stop()
             self.timer.stop()
-            self.vu_timer.stop()
-            self.vu_meter.reset()
+            self.vu_feed.set_samples(None)
             self.audio_player.setSource(QUrl())
             old_buf = getattr(self, '_buffer', None)
             if old_buf is not None:
@@ -464,9 +427,9 @@ class AudioPlayer(QWidget):
             self.audio_player.setSourceDevice(self._buffer, QUrl(f"audio.{ext}"))
             self.filepath = None
 
-            self._env, self._env_frame_dur = compute_peak_envelope(io.BytesIO(data))
-            self.waveform_widget.set_waveform(self._env)
-            self._decode_envelope(data if self._env is None else None)
+            samples, rate = read_pcm_wav(io.BytesIO(data))
+            self._set_samples(samples, rate)
+            self._decode_envelope(data if samples is None else None)
         except Exception as e:
             log.error(f"Error loading audio bytes: {e}")
             self.filepath = None
@@ -498,10 +461,15 @@ class AudioPlayer(QWidget):
             if error:
                 log.warning(f"Could not decode audio for the level meter: {error}")
                 return
-            self._env, self._env_frame_dur = peak_envelope(samples, rate)
-            self.waveform_widget.set_waveform(self._env)
+            self._set_samples(samples, rate)
 
         start_decode(decoder, _done)
+
+    def _set_samples(self, samples, rate):
+        """Waveform and level meter of the loaded clip; ``None`` clears both."""
+        self._env, self._env_frame_dur = peak_envelope(samples, rate) if samples is not None else (None, 0.0)
+        self.waveform_widget.set_waveform(self._env)
+        self.vu_feed.set_samples(samples, rate)
 
     def set_audiopath(self, path):
         try:
@@ -548,8 +516,6 @@ class AudioPlayer(QWidget):
             else:
                 self.update_play_button_icon()
                 self.timer.stop()
-                self.vu_timer.stop()
-                self.vu_meter.reset()
 
     def format_time(self, ms):
         seconds = (ms // 1000) % 60
@@ -559,8 +525,7 @@ class AudioPlayer(QWidget):
     def cleanup(self):
         self.audio_player.stop()
         self.timer.stop()
-        self.vu_timer.stop()
-        self.vu_meter.reset()
+        self.vu_feed.set_samples(None)
         self._decode_envelope(None)
         self.audio_player.setSource(QUrl())
         if hasattr(self, '_buffer') and self._buffer is not None:

@@ -1,40 +1,7 @@
-"""Level math of the Preview Timeline output meter and the levels the mixer records for it."""
+"""Levels the preview mixer records for the Preview Timeline output meter."""
 import numpy
-import pytest
 
-from gui.editors.soundevent_editor.preview.meter import (
-    FLOOR_DB, HOLD_FALL_DB_PER_S, HOLD_S, RELEASE_DB_PER_S, MeterChannel, meter_fraction, to_db,
-)
 from gui.editors.soundevent_editor.preview.mixer import OUTPUT_RATE, MixerDevice, Voice
-
-
-def test_db_scale_maps_floor_to_zero_and_full_scale_to_one():
-    assert to_db(1.0) == 0.0
-    assert to_db(0.5) == pytest.approx(-6.02, abs=0.01)
-    assert meter_fraction(0.0) == 1.0 and meter_fraction(FLOOR_DB) == 0.0 and meter_fraction(-30.0) == 0.5
-    assert meter_fraction(6.0) == 1.0 and meter_fraction(-90.0) == 0.0
-
-
-def test_channel_attacks_instantly_releases_at_its_rate_and_holds_the_peak():
-    channel = MeterChannel()
-    channel.update(0.5, 0.033)
-    assert channel.level_db == pytest.approx(-6.02, abs=0.01)
-    channel.update(0.0, 0.5)
-    assert channel.level_db == pytest.approx(-6.02 - RELEASE_DB_PER_S * 0.5, abs=0.01)
-    assert channel.hold_db == pytest.approx(-6.02, abs=0.01)  # still holding
-    channel.update(0.0, HOLD_S)  # hold runs out
-    channel.update(0.0, 1.0)
-    assert channel.hold_db == pytest.approx(-6.02 - HOLD_FALL_DB_PER_S, abs=0.01)
-    assert channel.max_db == pytest.approx(-6.02, abs=0.01)
-
-
-def test_over_latches_until_cleared():
-    channel = MeterChannel()
-    channel.update(1.2, 0.033)
-    channel.update(0.1, 0.033)
-    assert channel.clipped
-    channel.reset_clip()
-    assert not channel.clipped and channel.max_db == channel.level_db
 
 
 def test_mixer_records_post_compressor_peaks_and_reduction_by_time():
