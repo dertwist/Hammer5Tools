@@ -7,18 +7,39 @@ import logging
 import os
 import random
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy
 from PySide6.QtCore import QIODevice, QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 
-from gui.editors.soundevent_editor.preview.mixer import OUTPUT_CHANNELS, OUTPUT_RATE, MixerDevice, Voice, stereo_gains
+from gui.editors.soundevent_editor.preview.mixer import (
+    BYTES_PER_FRAME,
+    OUTPUT_CHANNELS,
+    OUTPUT_RATE,
+    MixerDevice,
+    Voice,
+    resample,
+    stereo_gains,
+)
 
 logger = logging.getLogger(__name__)
 
 HORIZON_STEP = 60.0
 PEAK_BUCKET = 256
 
+
+
+def _output_format():
+    """Default output device and a 16-bit stereo format at its own rate, so Windows does not resample again."""
+    device = QMediaDevices.defaultAudioOutput()
+    audio_format = QAudioFormat()
+    audio_format.setSampleRate(device.preferredFormat().sampleRate() or OUTPUT_RATE)
+    audio_format.setChannelCount(OUTPUT_CHANNELS)
+    audio_format.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    if not device.isFormatSupported(audio_format):
+        audio_format.setSampleRate(OUTPUT_RATE)
+    return device, audio_format
 
 class _Relay(QObject):
     done = Signal(int, object)
@@ -102,7 +123,8 @@ class PreviewController(QObject):
         self._relay.done.connect(self._on_done)
         self._debounce = QTimer(self, singleShot=True, interval=150)
         self._debounce.timeout.connect(self.refresh)
-        self._device = MixerDevice(self)
+        self._audio_device, self._audio_format = _output_format()
+        self._device = MixerDevice(self, self._audio_format.sampleRate())
         self._device.open(QIODevice.OpenModeFlag.ReadOnly)
         self._sink: QAudioSink | None = None
         self._play_origin = 0.0
@@ -173,7 +195,15 @@ class PreviewController(QObject):
             path = instance["file"]
             if path not in self._sounds:
                 try:
-                    self._sounds[path] = self._session.decode(path)
+                    sound = self._session.decode(path)
+                    if sound is not None and sound.sample_rate != self._device.rate:
+                        scale = self._device.rate / sound.sample_rate
+                        sound = replace(
+                            sound, sample_rate=self._device.rate, samples=resample(sound.samples, sound.sample_rate, self._device.rate),
+                            loop_start=round(sound.loop_start * scale) if sound.loop_start >= 0 else sound.loop_start,
+                            loop_end=round(sound.loop_end * scale),
+                        )
+                    self._sounds[path] = sound
                 except Exception as error:
                     logger.warning("Cannot decode %s: %s", path, error)
                     self._sounds[path] = None
@@ -314,12 +344,9 @@ class PreviewController(QObject):
 
     def _start_sink(self) -> None:
         if self._sink is None:
-            audio_format = QAudioFormat()
-            audio_format.setSampleRate(OUTPUT_RATE)
-            audio_format.setChannelCount(OUTPUT_CHANNELS)
-            audio_format.setSampleFormat(QAudioFormat.SampleFormat.Int16)
-            self._sink = QAudioSink(QMediaDevices.defaultAudioOutput(), audio_format, self)
-            self._sink.setBufferSize(2048 * 4)
+            self._sink = QAudioSink(self._audio_device, self._audio_format, self)
+            # ~150 ms: the mixer runs on the GUI thread, so a short buffer underruns on every repaint stall.
+            self._sink.setBufferSize(self._device.rate * BYTES_PER_FRAME * 15 // 100)
         self._device.seek_time(self.position)
         self._play_origin = self.position
         self._sink.start(self._device)

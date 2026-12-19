@@ -1,6 +1,6 @@
 import numpy
 
-from gui.editors.soundevent_editor.preview.mixer import Voice, render, stereo_gains
+from gui.editors.soundevent_editor.preview.mixer import Voice, render, resample, stereo_gains
 
 
 def _voice(samples, **overrides):
@@ -22,10 +22,21 @@ def test_render_places_voice_at_its_start_and_stops_at_the_file_end():
 def test_render_wraps_loops_and_doubles_speed_with_pitch():
     ramp = numpy.arange(10, dtype=numpy.float32)[:, None] / 10
     looped = render([_voice(ramp, loop_start=5, loop_end=10)], start=0.0, frames=20, rate=100)
-    fast = render([_voice(ramp, pitch=2.0)], start=0.0, frames=4, rate=100)
-
     assert numpy.isclose(looped[12, 0], 0.7)
-    assert numpy.allclose(fast[:, 0], [0.0, 0.2, 0.4, 0.6])
+
+    sine = numpy.sin(2 * numpy.pi * 5 * numpy.arange(1000) / 1000).astype(numpy.float32)[:, None]
+    fast = render([_voice(sine, rate=1000, pitch=2.0)], start=0.0, frames=400, rate=1000)
+    expected = numpy.sin(2 * numpy.pi * 10 * numpy.arange(400) / 1000)
+    assert numpy.allclose(fast[20:380, 0], expected[20:380], atol=1e-3)
+
+
+def test_resample_keeps_a_tone_band_limited_and_in_time():
+    tone = numpy.sin(2 * numpy.pi * 15000 * numpy.arange(44100) / 44100).astype(numpy.float32)[:, None]
+    out = resample(tone, 44100, 48000)
+    expected = numpy.sin(2 * numpy.pi * 15000 * numpy.arange(48000) / 48000)
+
+    assert out.shape == (48000, 1)
+    assert numpy.max(numpy.abs(out[2000:-2000, 0] - expected[2000:-2000])) < 1e-3
 
 
 def test_stereo_gains_pan_left_for_sources_on_positive_y():

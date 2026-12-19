@@ -12,6 +12,17 @@ from PySide6.QtCore import QIODevice
 OUTPUT_RATE = 48000
 OUTPUT_CHANNELS = 2
 BYTES_PER_FRAME = OUTPUT_CHANNELS * 2
+SINC_HALF = 8  # taps each side; 16-tap Kaiser-windowed sinc keeps imaging and aliasing below ~-70 dB
+SINC_TAPS = numpy.arange(-SINC_HALF + 1, SINC_HALF + 1)
+KAISER_BETA = 8.0
+
+
+def _sinc_weights(fraction: numpy.ndarray, cutoff: float) -> numpy.ndarray:
+    """(n, taps) interpolation weights for sample positions ``base + fraction``; ``cutoff`` is relative to the source Nyquist."""
+    offset = SINC_TAPS[None, :] - fraction[:, None]
+    window = numpy.i0(KAISER_BETA * numpy.sqrt(numpy.clip(1 - (offset / SINC_HALF) ** 2, 0, 1))) / numpy.i0(KAISER_BETA)
+    weights = cutoff * numpy.sinc(cutoff * offset) * window
+    return (weights / weights.sum(axis=1, keepdims=True)).astype(numpy.float32)
 
 
 @dataclass(frozen=True)
@@ -30,6 +41,20 @@ class Voice:
     loop_end: int
     time_curve: tuple[numpy.ndarray, numpy.ndarray] | None = None
     node: int = -1
+
+
+def resample(samples: numpy.ndarray, rate: int, target: int) -> numpy.ndarray:
+    """Band-limited FFT resampling of a whole decoded sound to the output rate."""
+    if rate == target or len(samples) == 0:
+        return samples
+    # Silence tail so the circular FFT does not bleed the end into the start; padded to a whole number of
+    # rate/gcd blocks so the output length is exact and the ratio does not drift.
+    block = rate // math.gcd(rate, target)
+    padded = -(-(len(samples) + 4096) // block) * block
+    length = padded * target // rate
+    spectrum = numpy.fft.rfft(samples, n=padded, axis=0)
+    out = numpy.fft.irfft(spectrum, n=length, axis=0) * (length / padded)
+    return out[:round(len(samples) * target / rate)].astype(numpy.float32)
 
 
 def stereo_gains(gain: float, position, listener) -> tuple[float, float]:
@@ -58,20 +83,31 @@ def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RA
         active = local >= 0
         if voice.end is not None:
             active &= times < voice.end
+        step = voice.pitch * voice.rate / rate  # source samples per output sample
         source = (voice.file_offset + local * voice.pitch) * voice.rate
         total = voice.samples.shape[0]
-        if voice.loop_start >= 0:
+        looping = voice.loop_start >= 0
+        if looping:
             loop_end = voice.loop_end if voice.loop_end > voice.loop_start else total
             span = max(loop_end - voice.loop_start, 1)
             looped = source >= loop_end
             source = numpy.where(looped, voice.loop_start + numpy.mod(source - voice.loop_start, span), source)
-        active &= (source >= 0) & (source < total - 1)
+        active &= (source >= 0) & (source < total)
         if not active.any():
             continue
         position = source[active]
-        index = position.astype(numpy.int64)
-        fraction = (position - index).astype(numpy.float32)[:, None]
-        chunk = voice.samples[index] * (1 - fraction) + voice.samples[index + 1] * fraction
+        index = numpy.floor(position).astype(numpy.int64)
+        fraction = position - index
+        if abs(step - 1) < 1e-9:
+            # Pre-resampled to the output rate and unpitched: copy samples, rounding at most half a sample (~10 us).
+            chunk = voice.samples[numpy.minimum(numpy.rint(position).astype(numpy.int64), total - 1)]
+        else:
+            taps = index[:, None] + SINC_TAPS[None, :]
+            if looping:
+                taps = numpy.where(taps >= loop_end, taps - span, taps)
+            inside = (taps >= 0) & (taps < total)
+            weights = _sinc_weights(fraction, min(1.0, 1.0 / step) * 0.97) * inside
+            chunk = numpy.einsum("nt,ntc->nc", weights, voice.samples[numpy.clip(taps, 0, total - 1)])
         if voice.time_curve is not None:
             chunk = chunk * numpy.interp(local[active], *voice.time_curve).astype(numpy.float32)[:, None]
         if chunk.shape[1] == 1:
@@ -86,8 +122,9 @@ def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RA
 class MixerDevice(QIODevice):
     """Sequential QIODevice the sink pulls from; voices and time can change while it plays."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, rate: int = OUTPUT_RATE) -> None:
         super().__init__(parent)
+        self.rate = rate
         self._lock = threading.Lock()
         self._voices: list[Voice] = []
         self._time = 0.0
@@ -104,7 +141,7 @@ class MixerDevice(QIODevice):
         return True
 
     def bytesAvailable(self) -> int:
-        return OUTPUT_RATE * BYTES_PER_FRAME + super().bytesAvailable()
+        return self.rate * BYTES_PER_FRAME + super().bytesAvailable()
 
     def readData(self, maxlen: int) -> bytes:
         frames = maxlen // BYTES_PER_FRAME
@@ -112,8 +149,8 @@ class MixerDevice(QIODevice):
             return b""
         with self._lock:
             voices, start = self._voices, self._time
-            self._time += frames / OUTPUT_RATE
-        mixed = render(voices, start, frames)
+            self._time += frames / self.rate
+        mixed = render(voices, start, frames, self.rate)
         return (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
 
     def writeData(self, data) -> int:
