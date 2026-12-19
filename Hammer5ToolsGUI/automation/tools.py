@@ -25,6 +25,7 @@ from automation.formats.vdata_io import edit_vdata, read_vdata, write_vdata
 from automation.formats.vsnap_io import edit_vsnap, generate_vsnap, read_vsnap, write_vsnap
 from automation.operations.compiler import compile_asset, compile_assets
 from automation.operations.dependencies import resolve_dependencies
+from automation.operations.map_viewer import map_outline, render_map
 from automation.operations.validation import find_unused_assets, validate_addon
 from automation.operations.vmap_blockout import write_blockout
 from automation.operations.vmap_ops import vmap_rewrite_references
@@ -167,6 +168,32 @@ def _vmap_scene(bridge: CoreBridge, arguments: Mapping[str, Any]) -> JsonObject:
         limit=_optional_int(arguments, "limit", 50),
         offset=_optional_int(arguments, "offset", 0),
         bridge=bridge,
+    )
+
+
+def _map_viewer_outline(bridge: CoreBridge, arguments: Mapping[str, Any]) -> JsonObject:
+    depth = arguments.get("max_depth")
+    return map_outline(
+        _required_string(arguments, "path"),
+        max_depth=int(depth) if depth is not None else None,
+        include_properties=_optional_bool(arguments, "include_properties", False),
+    )
+
+
+def _map_viewer_render(bridge: CoreBridge, arguments: Mapping[str, Any]) -> JsonObject:
+    from gui.settings.common import get_addon_name, get_cs2_path
+    return render_map(
+        _required_string(arguments, "path"),
+        _required_string(arguments, "output_path"),
+        cs2_path=_optional_string(arguments, "cs2_path") or get_cs2_path(),
+        addon=_optional_string(arguments, "addon") or get_addon_name() or "",
+        width=_optional_int(arguments, "width", 1280),
+        height=_optional_int(arguments, "height", 720),
+        eye=arguments.get("eye"),
+        target=arguments.get("target"),
+        shading=_optional_string(arguments, "shading") or "lit",
+        tools=_optional_bool(arguments, "tools", False),
+        grid=_optional_bool(arguments, "grid", True),
     )
 
 
@@ -593,6 +620,46 @@ TOOLS: tuple[AutomationTool, ...] = (
         ),
         _vmap_scene,
         read_only=True,
+    ),
+    AutomationTool(
+        "hammer5tools.map_viewer_outline",
+        "Read a .vmap the way the Hammer viewer tab does: the outliner tree (node id, class, label, "
+        "entity class and targetname, origin), how many mesh parts, models and markers it draws, and "
+        "what could not be resolved. The node ids are the ones a viewer pick returns.",
+        _object_schema(
+            {
+                "path": {"type": "string", "description": "Path to the uncompiled .vmap file."},
+                "max_depth": {"type": "integer", "description": "Collapse nodes deeper than this into a childCount."},
+                "include_properties": {"type": "boolean", "description": "Include entity key values (default false)."},
+            },
+            ("path",),
+        ),
+        _map_viewer_outline,
+        read_only=True,
+    ),
+    AutomationTool(
+        "hammer5tools.map_viewer_render",
+        "Render a .vmap offscreen with the Hammer viewer's renderer (VRF) to a PNG: textured meshes, "
+        "models and SmartProps. Needs OpenGL 4.6. Without eye/target the camera frames the map.",
+        _object_schema(
+            {
+                "path": {"type": "string", "description": "Path to the uncompiled .vmap file."},
+                "output_path": {"type": "string", "description": "Destination .png path."},
+                "addon": {"type": "string", "description": "Addon whose compiled assets to use (default: current)."},
+                "cs2_path": {"type": "string"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "eye": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "shading": {"type": "string", "enum": ["lit", "unlit", "wireframe"]},
+                "tools": {"type": "boolean", "description": "Draw tool materials (clip, trigger, nodraw)."},
+                "grid": {"type": "boolean"},
+            },
+            ("path", "output_path"),
+        ),
+        _map_viewer_render,
+        read_only=False,
+        idempotent=True,
     ),
     AutomationTool(
         "hammer5tools.unreal_info",
