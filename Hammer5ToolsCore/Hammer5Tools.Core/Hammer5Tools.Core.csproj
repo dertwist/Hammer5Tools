@@ -136,6 +136,9 @@
 
     <!-- Datamodel (DMX) reader/writer for the uncompiled VMAP graph. -->
     <PackageReference Include="KeyValues2" Version="0.10.0" />
+
+    <!-- MP3 decoding for the sound event preview (MIT, used by ValveResourceFormat too). -->
+    <PackageReference Include="NLayer" Version="3.0.1" />
   </ItemGroup>
 
   <ItemGroup>

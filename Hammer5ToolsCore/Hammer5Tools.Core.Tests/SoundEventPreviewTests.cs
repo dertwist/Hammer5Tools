@@ -1,0 +1,210 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using Hammer5Tools.Core.Format.SoundEvents;
+
+namespace Hammer5Tools.Core.Tests;
+
+public sealed class SoundEventPreviewTests
+{
+    private const string Kv3 = """
+        <!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+        {
+            "amb.base" =
+            {
+                type = "csgo_mega"
+                volume = 1.0
+                time_volume_mapping_curve = [ [ 0.0, 0.0, 0.0, 0.0, 2.0, 3.0 ], [ 0.297143, 1.0, 0.0, 0.0, 2.0, 3.0 ] ]
+            }
+            "amb.intermittent.atXYZ.base" =
+            {
+                base = "amb.base"
+                volume_random_min = -0.3
+                volume_random_max = 0.1
+                enable_retrigger = true
+                retrigger_interval_min = 1.0
+                retrigger_interval_max = 10.0
+                distance_volume_mapping_curve =
+                [
+                    [ 97.14286, 1.0, -0.001763, -0.001763, 2.0, 3.0 ],
+                    [ 2000.0, 0.0, -0.000526, -0.000526, 2.0, 3.0 ],
+                ]
+            }
+            "ambient_example.outdoors.birds" =
+            {
+                base = "amb.intermittent.atXYZ.base"
+                volume = 0.5
+                retrigger_interval_min = 1.0
+                retrigger_interval_max = 6.0
+                position = [ 1264.0, -491.0, 64.0 ]
+                vsnd_files_track_01 = [ "sounds/bird_01.vsnd", "sounds/bird_02.vsnd", "sounds/bird_03.vsnd" ]
+            }
+        }
+        """;
+
+    private static SoundEventBank PresetBank()
+    {
+        var bank = new SoundEventBank();
+        foreach (var (name, data) in SoundEventBank.ParseKv3(Kv3))
+            bank.Add(name, data);
+        return bank;
+    }
+
+    private static SoundSchedule Schedule(SoundEventBank bank, string name, ulong seed = 123, double to = 60, double seconds = 0.5) =>
+        new SoundEventScheduler(bank, _ => new SoundFileInfo(seconds, null, null))
+            .Schedule(new SoundScheduleRequest(name, seed, 0, to, new Vector3(23, 23, 32)));
+
+    [Test]
+    public async Task DistanceCurveMatchesTheHermiteEvaluation()
+    {
+        var birds = PresetBank().Resolve("ambient_example.outdoors.birds")!;
+        var curve = SoundEventCurve.Parse(birds["distance_volume_mapping_curve"])!;
+
+        await Assert.That(curve.Evaluate(1343.615)).IsEqualTo(0.16154).Within(0.0005);
+        await Assert.That(curve.Evaluate(0)).IsEqualTo(1.0);
+        await Assert.That(curve.Evaluate(5000)).IsEqualTo(0.0);
+    }
+
+    [Test]
+    public async Task BaseChainMergesWithOwnKeysWinning()
+    {
+        var birds = PresetBank().Resolve("ambient_example.outdoors.birds")!;
+
+        await Assert.That(birds["type"]).IsEqualTo("csgo_mega");
+        await Assert.That(birds["volume"]).IsEqualTo(0.5);
+        await Assert.That(birds["retrigger_interval_max"]).IsEqualTo(6.0);
+        await Assert.That(birds["volume_random_min"]).IsEqualTo(-0.3);
+        await Assert.That(birds.ContainsKey("base")).IsFalse();
+    }
+
+    [Test]
+    public async Task SameSeedGivesTheSameScheduleAndWindowsAgree()
+    {
+        var bank = PresetBank();
+        var first = SoundEventScheduler.ToJson(Schedule(bank, "ambient_example.outdoors.birds"));
+        var second = SoundEventScheduler.ToJson(Schedule(bank, "ambient_example.outdoors.birds"));
+        var other = SoundEventScheduler.ToJson(Schedule(bank, "ambient_example.outdoors.birds", seed: 124));
+        var shortWindow = Schedule(bank, "ambient_example.outdoors.birds", to: 30).Instances;
+        var longWindow = Schedule(bank, "ambient_example.outdoors.birds", to: 60).Instances;
+
+        await Assert.That(first.SequenceEqual(second)).IsTrue();
+        await Assert.That(first.SequenceEqual(other)).IsFalse();
+        await Assert.That(shortWindow.Count).IsGreaterThan(3);
+        for (var i = 0; i < shortWindow.Count; i++)
+            await Assert.That(longWindow[i].Start).IsEqualTo(shortWindow[i].Start);
+    }
+
+    [Test]
+    public async Task InstancesUseAdditiveRandomRangesAndNeverRepeatATrack()
+    {
+        var schedule = Schedule(PresetBank(), "ambient_example.outdoors.birds");
+
+        await Assert.That(schedule.Infinite).IsTrue();
+        foreach (var instance in schedule.Instances)
+        {
+            await Assert.That(instance.Volume).IsBetween(0.2, 0.6);
+            await Assert.That(instance.DistanceGain).IsEqualTo(0.16154).Within(0.0005);
+        }
+
+        for (var i = 1; i < schedule.Instances.Count; i++)
+            await Assert.That(schedule.Instances[i].Track).IsNotEqualTo(schedule.Instances[i - 1].Track);
+    }
+
+    [Test]
+    public async Task RetriggerWaitsOneIntervalAndCountsFromTheEndOfThePreviousPlay()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"beep": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_interval_min": 2, "retrigger_interval_max": 2,
+                      "vsnd_files_track_01": "sounds/beep.vsnd"}}
+            """).RootElement);
+        var starts = Schedule(bank, "beep", to: 8).Instances.Select(instance => instance.Start).ToArray();
+
+        await Assert.That(starts).IsEquivalentTo([2.0, 4.5, 7.0]);
+    }
+
+    [Test]
+    public async Task ChildCyclesAreStartedOnceAndReported()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"pipe": {"type": "csgo_mega", "enable_child_events": true, "soundevent_01": "pipe", "vsnd_files_track_01": "sounds/pipe.vsnd"}}
+            """).RootElement);
+        var schedule = Schedule(bank, "pipe");
+
+        await Assert.That(schedule.Instances.Count).IsEqualTo(1);
+        await Assert.That(schedule.Diagnostics.Count).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task DelayShiftsTheStartAndLoopingInstancesNeverEnd()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"wind": {"type": "csgo_mega", "delay": 5, "pitch": 0.8, "vsnd_files_track_01": "sounds/wind.vsnd"}}
+            """).RootElement);
+        var schedule = new SoundEventScheduler(bank, _ => new SoundFileInfo(10, 1, 9))
+            .Schedule(new SoundScheduleRequest("wind", 1, 0, 60, Vector3.Zero));
+
+        await Assert.That(schedule.Instances.Single().Start).IsEqualTo(5.0);
+        await Assert.That(schedule.Instances.Single().End).IsNull();
+        await Assert.That(schedule.Infinite).IsTrue();
+        await Assert.That(schedule.Markers.Any(marker => marker.Kind == "delay")).IsTrue();
+        await Assert.That(schedule.Markers.Single(marker => marker.Kind == "loop").Time2!.Value).IsEqualTo(10.0).Within(1e-9);
+    }
+
+    [Test]
+    public async Task DecodesPcm16WaveWithSmplLoop()
+    {
+        var wave = Wave(channels: 1, rate: 8000, samples: [0, 16384, -32768, 32767], loopStart: 1, loopEnd: 2);
+        var sound = SoundDecoder.Decode(wave, ".wav");
+
+        await Assert.That(sound.SampleRate).IsEqualTo(8000);
+        await Assert.That(sound.Frames).IsEqualTo(4L);
+        await Assert.That(sound.Samples[1]).IsEqualTo(0.5f);
+        await Assert.That(sound.Samples[2]).IsEqualTo(-1f);
+        await Assert.That(sound.LoopStart).IsEqualTo(1L);
+        await Assert.That(sound.LoopEnd).IsEqualTo(3L);
+        var binary = sound.ToBinary();
+        await Assert.That(Encoding.ASCII.GetString(binary, 0, 4)).IsEqualTo("H5PC");
+        await Assert.That(binary.Length).IsEqualTo(40 + 4 * 4);
+    }
+
+    private static byte[] Wave(short channels, int rate, short[] samples, int loopStart, int loopEnd)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("RIFF"u8);
+        writer.Write(0);
+        writer.Write("WAVE"u8);
+        writer.Write("fmt "u8);
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write(channels);
+        writer.Write(rate);
+        writer.Write(rate * channels * 2);
+        writer.Write((short)(channels * 2));
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(samples.Length * 2);
+        foreach (var sample in samples)
+            writer.Write(sample);
+        writer.Write("smpl"u8);
+        writer.Write(60);
+        for (var i = 0; i < 7; i++)
+            writer.Write(0);
+        writer.Write(1);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(loopStart);
+        writer.Write(loopEnd);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Flush();
+        var bytes = stream.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length - 8);
+        return bytes;
+    }
+}

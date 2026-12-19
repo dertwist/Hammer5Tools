@@ -24,3 +24,15 @@ handle with `h5t_core_release_cancellation` after the call completes.
 
 The SmartProp evaluation result is JSON containing primitive `models` and
 `diagnostics` arrays. Transforms are row-major arrays of sixteen numbers.
+
+Sound event preview is additive. `h5t_sound_session_open(request, length, output,
+outputLength)` takes `{gameVpk?, gameRoots?, contentRoot?, gameEventsDir?}` and
+returns a session handle (`0` plus a JSON error on failure); release it with
+`h5t_sound_session_close(handle)`. `h5t_sound_schedule_json(handle, request, ...)`
+takes `{event, events?, seed, from, to, listener?, stopAt?, maxInstances?}` and
+returns the deterministic schedule JSON (`nodes`, `instances`, `markers`,
+`missing`, `diagnostics`, `infinite`, `computedUntil`). `h5t_sound_decode(handle,
+path, ...)` returns `0` with the binary `H5PC` layout (u16 version, u16 channels,
+u32 rate, i64 frames, i64 loopStart (-1 none), i64 loopEnd, u32 data offset,
+float32 interleaved samples), `1` with an empty buffer when the sound is not
+found, or a negative status with a JSON error.

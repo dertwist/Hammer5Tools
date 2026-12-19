@@ -100,6 +100,12 @@ Assetgroup source-name normalization and template token expansion use
 `h5t_assetgroup_*` exports accept JSON requests and return UTF-8 text; keep
 these rules out of Python when extending the remaining legacy batch workflow.
 
+The SoundEvent editor preview simulates events in Core (`Format/SoundEvents/`:
+base merge, curves, seeded retrigger/track/random scheduling, wav/mp3/vsnd_c
+decoding) behind the additive `h5t_sound_*` exports in `SoundPreviewApi.cs`.
+The GUI only mixes the returned schedule and float PCM; keep event semantics in
+Core so the timeline and the audio stay deterministic for a given seed.
+
 NavMesh Radar requests keep rectangle merging (`collapseFaces`) separate from
 same-height connected-region N-gon dissolving (`collapseFacesIntoNgons`).
 
