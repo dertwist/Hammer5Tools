@@ -69,7 +69,7 @@ public static class SoundDecoder
         var channels = (int)sound.Channels;
         var decoded = sound.SoundType switch
         {
-            Sound.AudioFileType.MP3 => DecodeMp3(data),
+            Sound.AudioFileType.MP3 => DecodeMp3(data, sound.SampleCount),
             Sound.AudioFileType.WAV when sound.AudioFormat == Sound.WaveAudioFormat.ADPCM =>
                 new DecodedSound(rate, channels, DecodeAdpcm(data, channels, BlockAlign(sound.Header))),
             Sound.AudioFileType.WAV when sound.Bits == 8 => new DecodedSound(rate, channels, Pcm(data, 8)),
@@ -79,10 +79,8 @@ public static class SoundDecoder
         return sound.LoopStart >= 0 ? decoded with { LoopStart = sound.LoopStart, LoopEnd = sound.LoopEnd } : decoded;
     }
 
-    private static DecodedSound DecodeMp3(byte[] bytes)
+    private static DecodedSound DecodeMp3(byte[] bytes, uint sampleCount = 0)
     {
-        // shortcut: NLayer's MpegFile does not trim the LAME encoder delay (~26 ms of leading silence); port VRF's
-        // MpegFrameWalker Xing parsing if sample-exact mp3 alignment matters.
         using var stream = new MemoryStream(bytes, writable: false);
         using var file = new MpegFile(stream);
         var samples = new List<float>(1 << 16);
@@ -90,7 +88,27 @@ public static class SoundDecoder
         int read;
         while ((read = file.ReadSamples(buffer, 0, buffer.Length)) > 0)
             samples.AddRange(buffer.AsSpan(0, read));
-        return new DecodedSound(file.SampleRate, file.Channels, [.. samples]);
+
+        // A LAME-tagged file is played gaplessly in game: the decoder's own delay is skipped, as ffmpeg does too.
+        var skip = HasLameTag(bytes) ? Math.Min(Mp3DecoderDelay * file.Channels, samples.Count) : 0;
+        // The game plays no more than the sample count the compiled sound declares.
+        var length = samples.Count - skip;
+        if (sampleCount > 0)
+            length = (int)Math.Min(length, (long)sampleCount * file.Channels);
+        return new DecodedSound(file.SampleRate, file.Channels, [.. samples.GetRange(skip, length)]);
+    }
+
+    private const int Mp3DecoderDelay = 529;
+
+    private static bool HasLameTag(ReadOnlySpan<byte> bytes)
+    {
+        // The tag lives in the first frame: an "Xing"/"Info" header followed by the encoder name.
+        var head = bytes[..Math.Min(bytes.Length, 1024)];
+        var tag = head.IndexOf("Info"u8) is >= 0 and var info ? info : head.IndexOf("Xing"u8);
+        if (tag < 0)
+            return false;
+        var rest = head[tag..];
+        return rest.IndexOf("LAME"u8) >= 0 || rest.IndexOf("Lavc"u8) >= 0 || rest.IndexOf("Lavf"u8) >= 0;
     }
 
     private static DecodedSound DecodeWave(byte[] bytes)
