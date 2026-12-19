@@ -372,6 +372,7 @@
     <file alias="icons/social/twitter.png">assets/icons/social/twitter.png</file>
   </qresource>
   <qresource prefix="/valve_common">
+    <file alias="icons/tools/model_editor/play_sound.png">assets/icons/tools/model_editor/play_sound.png</file>
     <file alias="icons/tools/model_editor/hierarchy_sequence_group_referenced.png">assets/icons/tools/model_editor/hierarchy_sequence_group_referenced.png</file>
     <file alias="icons/tools/hammer/displacement_tool_icon.png">assets/icons/tools/hammer/displacement_tool_icon.png</file>
     <file alias="icons/tools/modeldoc_editor/outliner_icon_vsnap_file.png">assets/icons/tools/modeldoc_editor/outliner_icon_vsnap_file.png</file>

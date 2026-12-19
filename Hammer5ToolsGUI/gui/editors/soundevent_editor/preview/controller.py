@@ -66,6 +66,7 @@ class PreviewController(QObject):
     playing_changed = Signal(bool)
     message_changed = Signal(str)
     listener_changed = Signal(object)
+    seed_changed = Signal(int)
 
     def __init__(self, events_provider: Callable[[], dict], parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -75,6 +76,10 @@ class PreviewController(QObject):
         self.listener = (0.0, 0.0, 0.0)
         self.schedule: dict | None = None
         self.position = 0.0
+        self.reroll_on_play = False
+        self.muted: set[int] = set()
+        self.soloed: set[int] = set()
+        self._all_voices: list[Voice] = []
         self._horizon = HORIZON_STEP
         self._session = None
         self._sounds: dict[str, object] = {}
@@ -82,6 +87,7 @@ class PreviewController(QObject):
         self._generation = 0
         self._busy = False
         self._play_when_ready = False
+        self._rerolled = False
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._relay = _Relay(self)
@@ -101,6 +107,8 @@ class PreviewController(QObject):
             return
         self.stop()
         self.event_name = name
+        self.muted.clear()
+        self.soloed.clear()
         self._horizon = HORIZON_STEP
         self.refresh()
 
@@ -111,10 +119,13 @@ class PreviewController(QObject):
     def set_seed(self, seed: int) -> None:
         if seed != self.seed:
             self.seed = seed
+            self.seed_changed.emit(seed)
             self.refresh()
 
     def reroll(self) -> int:
-        self.set_seed(random.randint(1, 999_999))
+        self.seed = random.randint(1, 999_999)
+        self.seed_changed.emit(self.seed)
+        self.refresh()
         return self.seed
 
     def set_listener(self, position) -> None:
@@ -126,6 +137,7 @@ class PreviewController(QObject):
         self._generation += 1
         if not self.event_name:
             self.schedule = None
+            self._all_voices = []
             self._device.set_voices([])
             self.schedule_changed.emit(None)
             return
@@ -166,7 +178,8 @@ class PreviewController(QObject):
             self.message_changed.emit(f"Preview unavailable: {result}")
             return
         self.schedule = result
-        self._device.set_voices(self._voices(result))
+        self._all_voices = self._voices(result)
+        self._apply_lane_flags()
         self.message_changed.emit(self._summary(result))
         self.schedule_changed.emit(result)
         if self._play_when_ready:
@@ -192,6 +205,35 @@ class PreviewController(QObject):
             self._peaks[path] = cached
         return cached
 
+    def toggle_lane(self, node: int, solo: bool) -> None:
+        """Mute or solo a lane; only changes what is heard, not the schedule."""
+        flags = self.soloed if solo else self.muted
+        flags.symmetric_difference_update({node})
+        self._apply_lane_flags()
+        self.schedule_changed.emit(self.schedule)
+
+    def audible(self, node: int) -> bool:
+        return node not in self.muted and (not self.soloed or node in self.soloed)
+
+    def _apply_lane_flags(self) -> None:
+        self._device.set_voices([voice for voice in self._all_voices if self.audible(voice.node)])
+
+    def stats(self) -> str:
+        """Status line for the full timeline."""
+        if not self.schedule:
+            return ""
+        files = {instance["file"] for instance in self.schedule["instances"]}
+        decoded = [self._sounds[path] for path in files if self._sounds.get(path) is not None]
+        megabytes = sum(sound.samples.nbytes for sound in decoded) / 1e6
+        parts = [
+            f"{len(self.schedule['instances'])} instances in 0-{self.schedule['computedUntil']:.0f} s",
+            f"decoded {len(decoded)} of {len(files)} files ({megabytes:.1f} MB)",
+            f"{OUTPUT_RATE // 1000} kHz",
+        ]
+        if self.schedule.get("missing"):
+            parts.append("missing: " + ", ".join(self.schedule["missing"][:3]))
+        return "  |  ".join(parts)
+
     def duration(self) -> float:
         if not self.schedule:
             return 0.0
@@ -216,7 +258,7 @@ class PreviewController(QObject):
             left, right = stereo_gains(instance["volume"] * instance["distanceGain"], instance["position"], self.listener)
             voices.append(Voice(
                 instance["start"], instance["end"], sound.samples, sound.sample_rate, instance["fileOffset"],
-                instance["pitch"], left, right, sound.loop_start, sound.loop_end, time_curve,
+                instance["pitch"], left, right, sound.loop_start, sound.loop_end, time_curve, instance["node"],
             ))
         return voices
 
@@ -244,6 +286,13 @@ class PreviewController(QObject):
             return
         if self.duration() and not self.schedule["infinite"] and self.position >= self.duration():
             self.position = 0.0
+        if self.reroll_on_play and self.position == 0.0 and not self._rerolled:
+            # A new seed means a new schedule; play once it arrives.
+            self._rerolled = True
+            self._play_when_ready = True
+            self.reroll()
+            return
+        self._rerolled = False
         self._start_sink()
 
     def pause(self) -> None:

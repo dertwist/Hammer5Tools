@@ -419,13 +419,18 @@ class SoundEventEditorMainWindow(QMainWindow):
         self._init_preview()
 
     def _init_preview(self):
+        from PySide6.QtGui import QShortcut
+
         from gui.editors.soundevent_editor.preview.controller import PreviewController
-        from gui.editors.soundevent_editor.preview.strip import PreviewStrip
-        from gui.editors.soundevent_editor.preview.timeline import TimelineView
+        from gui.editors.soundevent_editor.preview.strip import InGameSection, PreviewPanel, PreviewStrip
 
         self.preview_controller = PreviewController(lambda: self.ui.hierarchy_widget.soundevent_document.events, self)
-        self.preview_strip = PreviewStrip(self.preview_controller, self.soundevent_player_widget, self)
+        self.preview_strip = PreviewStrip(self.preview_controller, self)
         self.PropertiesWindow.ui.verticalLayout_3.addWidget(self.preview_strip)
+        self.preview_panel = PreviewPanel(self.preview_controller, self)
+        self.preview_in_game = InGameSection(self.soundevent_player_widget, self)
+        self.preview_strip.section_layout.addWidget(self.preview_in_game)
+        self.preview_position_window = None
 
         # The timeline dock spans only the central editor: side docks keep the full window height.
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
@@ -433,15 +438,39 @@ class SoundEventEditorMainWindow(QMainWindow):
         self.preview_timeline_dock = QDockWidget("Preview Timeline", self)
         self.preview_timeline_dock.setObjectName("previewTimelineDock")
         self.preview_timeline_dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.TopDockWidgetArea)
-        self.preview_timeline_dock.setWidget(TimelineView(self.preview_controller, compact=False, parent=self.preview_timeline_dock))
+        self.preview_timeline_dock.setWidget(self.preview_panel)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.preview_timeline_dock)
         self.preview_timeline_dock.hide()
-        self.preview_strip.expand_requested.connect(self._show_preview_timeline)
+        self.preview_timeline_dock.visibilityChanged.connect(self._on_preview_dock_visibility)
 
-    def _show_preview_timeline(self):
+        for transport in (self.preview_strip.transport, self.preview_panel.transport):
+            transport.toggle_view_requested.connect(self._toggle_preview_timeline)
+            transport.position_requested.connect(self._open_play_position)
+        QShortcut(QKeySequence(Qt.Key.Key_F11), self, self._toggle_preview_timeline)
+
+    def _open_play_position(self):
+        from gui.editors.soundevent_editor.preview.position_window import PlayPositionWindow
+
+        if self.preview_position_window is None:
+            self.preview_position_window = PlayPositionWindow(self.preview_controller, self)
+        self.preview_position_window.show()
+        self.preview_position_window.raise_()
+
+    def _toggle_preview_timeline(self):
+        if self.preview_timeline_dock.isVisible():
+            self.preview_timeline_dock.hide()
+            return
         self.preview_timeline_dock.show()
         self.preview_timeline_dock.raise_()
-        self.resizeDocks([self.preview_timeline_dock], [260], Qt.Vertical)
+        self.resizeDocks([self.preview_timeline_dock], [300], Qt.Vertical)
+
+    def _on_preview_dock_visibility(self, visible):
+        """One set of controls at a time: the dock takes the transport and In-game section, the strip hides."""
+        if self.preview_timeline_dock.isFloating() and not visible:
+            visible = self.preview_timeline_dock.isVisible()
+        self.preview_strip.setVisible(not visible)
+        target = self.preview_panel if visible else self.preview_strip
+        target.section_layout.addWidget(self.preview_in_game)
 
     PropertiesWindowInit = init_properties_window
 

@@ -29,6 +29,7 @@ class Voice:
     loop_start: int
     loop_end: int
     time_curve: tuple[numpy.ndarray, numpy.ndarray] | None = None
+    node: int = -1
 
 
 def stereo_gains(gain: float, position, listener) -> tuple[float, float]:
