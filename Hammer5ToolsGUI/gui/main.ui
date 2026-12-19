@@ -238,13 +238,13 @@ QTabBar::tab:selected {
        <widget class="QPushButton" name="my_twitter_button">
         <property name="minimumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>0</height>
          </size>
         </property>
         <property name="maximumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>16777210</height>
          </size>
         </property>
@@ -252,7 +252,7 @@ QTabBar::tab:selected {
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;X Profile&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px;</string>
+         <string notr="true">padding: 5px;</string>
         </property>
         <property name="text">
          <string/>
@@ -263,8 +263,8 @@ QTabBar::tab:selected {
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
        </widget>
@@ -273,13 +273,13 @@ QTabBar::tab:selected {
        <widget class="QPushButton" name="discord">
         <property name="minimumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>0</height>
          </size>
         </property>
         <property name="maximumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>16777210</height>
          </size>
         </property>
@@ -287,7 +287,7 @@ QTabBar::tab:selected {
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Discord Server&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px;</string>
+         <string notr="true">padding: 5px;</string>
         </property>
         <property name="text">
          <string/>
@@ -298,8 +298,8 @@ QTabBar::tab:selected {
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
        </widget>
@@ -308,13 +308,13 @@ QTabBar::tab:selected {
        <widget class="QPushButton" name="documentation_button">
         <property name="minimumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>0</height>
          </size>
         </property>
         <property name="maximumSize">
          <size>
-          <width>24</width>
+          <width>28</width>
           <height>16777210</height>
          </size>
         </property>
@@ -322,7 +322,7 @@ QTabBar::tab:selected {
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;About&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px;</string>
+         <string notr="true">padding: 5px;</string>
         </property>
         <property name="text">
          <string/>
@@ -333,8 +333,8 @@ QTabBar::tab:selected {
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
        </widget>
@@ -351,8 +351,8 @@ QTabBar::tab:selected {
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Settings and Preferences (Ctrl+,)&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px 8px;
-font: 580 9pt &quot;Segoe UI&quot;;</string>
+         <string notr="true">padding: 5px;
+font: 580 10pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="text">
          <string>Settings</string>
@@ -363,8 +363,8 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
        </widget>
@@ -384,7 +384,7 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
          <string notr="true">color: #a5a5a5;
 padding-left: 8px;
 padding-right: 8px;
-font: 580 9pt &quot;Segoe UI&quot;;</string>
+font: 580 10pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="text">
          <string/>
@@ -406,8 +406,8 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-size:12pt; font-weight:700;&quot;&gt;Utilities&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Open a utility tool (Cleanup, UnrealPorter).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px 8px;
-font: 580 9pt &quot;Segoe UI&quot;;</string>
+         <string notr="true">padding: 5px;
+font: 580 10pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="text">
          <string>Utilities</string>
@@ -418,8 +418,8 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
         <property name="popupMode">
@@ -444,8 +444,8 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
         <property name="popupMode">
@@ -465,7 +465,7 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-size:11pt; font-weight:700;&quot;&gt;Addon selection&lt;/span&gt;&lt;/p&gt;&lt;p&gt;All tools apply changes to the addon selected in this section.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">font: 700 9pt &quot;Segoe UI&quot;;</string>
+         <string notr="true">font: 700 10pt &quot;Segoe UI&quot;;</string>
         </property>
        </widget>
       </item>
@@ -484,8 +484,8 @@ font: 580 9pt &quot;Segoe UI&quot;;</string>
          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-size:12pt; font-weight:700;&quot;&gt;Edit Map&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Launches Hammer / CS2 Tools for the selected addon.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
-         <string notr="true">padding: 2px 8px;
-font: 700 9pt &quot;Segoe UI&quot;;</string>
+         <string notr="true">padding: 5px;
+font: 700 10pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="text">
          <string>Edit map</string>
@@ -496,8 +496,8 @@ font: 700 9pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
         <property name="checkable">
@@ -519,8 +519,8 @@ font: 700 9pt &quot;Segoe UI&quot;;</string>
         </property>
         <property name="iconSize">
          <size>
-          <width>16</width>
-          <height>16</height>
+          <width>18</width>
+          <height>18</height>
          </size>
         </property>
        </widget>

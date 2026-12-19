@@ -182,3 +182,14 @@ QToolButton[h5Component="mainMenuToolButton"]::menu-indicator {
     image: none;
     width: 0px;
 }
+
+/* Bottom bar text buttons: room on the sides of the label. */
+QPushButton#preferences_button {
+    padding-left: 14px;
+    padding-right: 14px;
+}
+QPushButton#Launch_Addon_Button,
+QToolButton#utilities_button {
+    padding-left: 10px;
+    padding-right: 10px;
+}
