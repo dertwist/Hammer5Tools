@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMainWindow, QSizePolicy, QSpinBox, QToolButton, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
 from gui.editors.soundevent_editor.soundevent_player import play_soundevent, stop_soundevents
@@ -108,9 +108,7 @@ class TransportBar(QWidget):
         self.position_button.clicked.connect(self.position_requested)
         row.addWidget(self.position_button)
 
-        self.message_label = QLabel(self)
-        self.message_label.setProperty("h5Component", "soundeventPreviewMessage")
-        row.addWidget(self.message_label, 1)
+        row.addStretch(1)
 
         if full:
             row.addWidget(_separator(self))
@@ -170,8 +168,12 @@ class TransportBar(QWidget):
         self.seed_spin.blockSignals(False)
 
     def _on_message(self, text: str) -> None:
-        self.message_label.setText(self.message_label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, 360))
-        self.message_label.setToolTip(text)
+        # The editor's status line has room for the full diagnostic; the toolbar did not.
+        parent = self.parentWidget()
+        while parent is not None and not isinstance(parent, QMainWindow):
+            parent = parent.parentWidget()
+        if parent is not None:
+            parent.statusBar().showMessage(text)
 
     def _update_position(self, position) -> None:
         self.position_button.setText("{:.0f} {:.0f} {:.0f}".format(*position))

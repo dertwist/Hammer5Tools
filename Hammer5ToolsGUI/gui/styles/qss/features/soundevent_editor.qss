@@ -385,10 +385,6 @@ QFrame[h5Component="soundeventGroupHeader"] QCheckBox#show_child {
     padding-right: 8px;
 }
 
-/* preview/strip.py: schedule diagnostics next to the local preview transport. */
-QLabel[h5Component="soundeventPreviewMessage"] {
-    color: @warning;
-}
 QLabel[h5Component="soundeventPreviewTime"] {
     font-family: Consolas, monospace;
 }
