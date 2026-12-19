@@ -256,6 +256,32 @@ class SmartPropNativeClient:
             self._raise_native_error(status, payload)
         return payload
 
+    def sound_session_open(self, request: dict) -> int:
+        """Opens a sound event preview session (game VPK, loose roots, content sources, game events folder)."""
+        status, payload = self._invoke_raw(self._library.h5t_sound_session_open, *self._buffer_arguments(self._json_bytes(request)))
+        if status <= 0:
+            self._raise_native_error(status, payload)
+        return int(status)
+
+    def sound_session_close(self, handle: int) -> None:
+        """Releases a sound event preview session."""
+        self._library.h5t_sound_session_close(handle)
+
+    def sound_schedule(self, handle: int, request: dict) -> dict:
+        """Returns the deterministic schedule of a sound event as Python-native JSON."""
+        payload = self._invoke(self._library.h5t_sound_schedule_json, handle, *self._buffer_arguments(self._json_bytes(request)))
+        return json.loads(payload)
+
+    def sound_decode(self, handle: int, path: str) -> bytes | None:
+        """Returns the decoded "H5PC" float PCM of a vsnd path, or ``None`` when it does not exist."""
+        buffer, length = self._buffer_arguments(path.encode("utf-8"))
+        status, payload = self._invoke_raw(self._library.h5t_sound_decode, handle, buffer, length)
+        if status == 1:
+            return None
+        if status != 0:
+            self._raise_native_error(status, payload)
+        return payload
+
     def vpk_entries(self, handle: int, suffixes: tuple[str, ...] = ()) -> tuple[tuple[str, int], ...]:
         """Enumerates mounted VPK entries whose paths end with one of ``suffixes``."""
         payload = self._invoke(
@@ -631,6 +657,15 @@ class SmartPropNativeClient:
         self._library.h5t_vpk_package_count.argtypes = [ctypes.c_longlong]
         self._library.h5t_vpk_package_count.restype = ctypes.c_int
         for name in ("h5t_vpk_mount", "h5t_vpk_add_loose_root", "h5t_vpk_read_bytes", "h5t_vpk_entries_json"):
+            function = getattr(self._library, name)
+            function.argtypes = [ctypes.c_longlong, pointer, length, output, output_length]
+            function.restype = ctypes.c_int
+
+        self._library.h5t_sound_session_open.argtypes = [pointer, length, output, output_length]
+        self._library.h5t_sound_session_open.restype = ctypes.c_longlong
+        self._library.h5t_sound_session_close.argtypes = [ctypes.c_longlong]
+        self._library.h5t_sound_session_close.restype = None
+        for name in ("h5t_sound_schedule_json", "h5t_sound_decode"):
             function = getattr(self._library, name)
             function.argtypes = [ctypes.c_longlong, pointer, length, output, output_length]
             function.restype = ctypes.c_int

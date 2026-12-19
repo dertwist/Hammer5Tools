@@ -335,6 +335,21 @@ class CoreBridge:
         """Creates a Core-owned VPK index without exposing C# namespaces to callers."""
         return VpkIndex(self._smartprop_native())
 
+    def create_sound_preview_session(
+        self,
+        game_vpk: str = "",
+        game_roots: Sequence[str] = (),
+        content_root: str = "",
+        game_events_dir: str = "",
+    ) -> SoundPreviewSession:
+        """Opens a Core sound event preview session over the game VPK, addon folders and game events."""
+        return SoundPreviewSession(self._smartprop_native(), {
+            "gameVpk": game_vpk,
+            "gameRoots": list(game_roots),
+            "contentRoot": content_root,
+            "gameEventsDir": game_events_dir,
+        })
+
     def normalize_assetgroup_name(self, name: str, source_extension: str = "", algorithm: int = 0) -> str:
         """Normalize a batch source name using Core's file-type-specific rules."""
         return self._smartprop_native().normalize_assetgroup_name(name, source_extension, algorithm)
@@ -1028,3 +1043,52 @@ class VpkIndex:
     def _require_open(self) -> None:
         if self._handle is None:
             raise RuntimeError("VpkIndex is closed")
+
+
+@dataclass(frozen=True)
+class DecodedSound:
+    """Float PCM decoded by Core: ``samples`` is a (frames, channels) float32 array."""
+
+    sample_rate: int
+    samples: object
+    loop_start: int
+    loop_end: int
+
+
+class SoundPreviewSession:
+    """Owns a native Core sound preview session: deterministic schedules and decoded sounds."""
+
+    def __init__(self, native_client, request: dict) -> None:
+        self._native = native_client
+        self._handle: int | None = native_client.sound_session_open(request)
+
+    def schedule(self, request: Mapping[str, object]) -> dict:
+        """Returns the schedule JSON (nodes, instances, markers, missing, diagnostics) for a request."""
+        self._require_open()
+        return self._native.sound_schedule(self._handle, dict(request))
+
+    def decode(self, path: str) -> DecodedSound | None:
+        """Decodes a vsnd path from addon sources, the addon game folder or the game VPK."""
+        self._require_open()
+        payload = self._native.sound_decode(self._handle, path)
+        if payload is None:
+            return None
+        import struct
+
+        import numpy
+
+        if len(payload) < 40 or payload[:4] != b"H5PC":
+            raise CoreBridgeError("Invalid decoded sound payload")
+        _version, channels, rate, frames, loop_start, loop_end, offset = struct.unpack_from("<HHIqqqI", payload, 4)
+        samples = numpy.frombuffer(payload, dtype="<f4", count=frames * channels, offset=offset)
+        return DecodedSound(rate, samples.reshape(frames, max(channels, 1)), loop_start, loop_end)
+
+    def close(self) -> None:
+        """Releases the native session."""
+        if self._handle is not None:
+            self._native.sound_session_close(self._handle)
+            self._handle = None
+
+    def _require_open(self) -> None:
+        if self._handle is None:
+            raise RuntimeError("SoundPreviewSession is closed")
