@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QSpinBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -28,6 +27,7 @@ SOURCE_ICON = ":/icons/volume_up.png"
 AXIS_X = QColor("#e0443e")
 AXIS_Y = QColor("#3ecf5a")
 SNAP = 16.0
+GRID = 32.0  # world units; coarsened by 4x steps when the lines get too dense
 
 
 def short_name(event: str) -> str:
@@ -192,7 +192,7 @@ class TopView(_View):
         self._icon(painter, self._listener_icon, here, 30)
 
     def _paint_grid(self, painter: QPainter, active) -> None:
-        grid = float(self._window.grid_spin.value())
+        grid = GRID
         while grid * self._scale < 16:
             grid *= 4
         left, top = self.to_world(QPointF(0, 0))
@@ -262,15 +262,6 @@ class PlayPositionWindow(QDialog):
         self.ring_box = self._toggle(":/valve_common/icons/tools/hammer/randomize_choices.png", "Show random-position rings", True)
         self.snap_box = self._toggle(":/valve_common/icons/tools/hammer/toggle_snap_grid.png", "Snap the listener to 16 u (or hold Shift)", False)
 
-        self.grid_spin = QSpinBox(self)
-        self.grid_spin.setRange(16, 4096)
-        self.grid_spin.setSingleStep(16)
-        self.grid_spin.setValue(128)
-        self.grid_spin.setToolTip("Grid size (u)")
-        self.grid_spin.setPrefix("grid ")
-        self.grid_spin.setFixedHeight(ROW_HEIGHT)
-        self.grid_spin.valueChanged.connect(self._repaint)
-
         self.top_view = TopView(self)
         body.addWidget(self.top_view, 1)
 
@@ -315,7 +306,6 @@ class PlayPositionWindow(QDialog):
         panel.addWidget(self.sources_label)
         panel.addStretch(1)
 
-        panel.addWidget(self.grid_spin)
         side = QWidget(self)
         side.setFixedWidth(200)
         side.setLayout(panel)
