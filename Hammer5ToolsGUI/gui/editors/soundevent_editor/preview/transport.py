@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
 
@@ -31,7 +31,7 @@ def format_time(seconds: float) -> str:
 def tool_button(parent: QWidget, icon: str, tip: str, text: str = "", checkable: bool = False) -> QToolButton:
     button = QToolButton(parent)
     button.setIcon(QIcon(ICONS[icon]))
-    button.setIconSize(QSize(16, 16))
+    button.setIconSize(QSize(14, 14))
     button.setToolTip(tip)
     button.setAutoRaise(True)
     button.setCheckable(checkable)
@@ -45,7 +45,7 @@ def _separator(parent: QWidget) -> QFrame:
     line = QFrame(parent)
     line.setFrameShape(QFrame.Shape.VLine)
     line.setProperty("h5Component", "soundeventPreviewSeparator")
-    line.setFixedHeight(18)
+    line.setFixedHeight(14)
     return line
 
 
@@ -63,8 +63,8 @@ class TransportBar(QWidget):
         self._controller = controller
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout(self)
-        row.setContentsMargins(2, 2, 2, 2)
-        row.setSpacing(3)
+        row.setContentsMargins(0, 1, 0, 1)
+        row.setSpacing(1)
 
         first = tool_button(self, "first", "Rewind to 0")
         first.clicked.connect(lambda: controller.seek(0.0))
@@ -74,13 +74,14 @@ class TransportBar(QWidget):
         stop.clicked.connect(controller.stop)
         self.time_label = QLabel(self)
         self.time_label.setProperty("h5Component", "soundeventPreviewTime")
-        self.time_label.setMinimumWidth(130)
+        self.time_label.setMinimumWidth(118)
         for widget in (first, self.play_button, stop, self.time_label):
             row.addWidget(widget)
         row.addWidget(_separator(self))
 
-        row.addWidget(QLabel("Seed", self))
         self.seed_spin = QSpinBox(self)
+        self.seed_spin.setPrefix("seed ")
+        self.seed_spin.setFixedWidth(96)
         self.seed_spin.setRange(1, 999_999)
         self.seed_spin.setValue(controller.seed)
         self.seed_spin.setToolTip("Random seed for volume/pitch ranges, track picks, retrigger intervals and random positions")
@@ -90,14 +91,17 @@ class TransportBar(QWidget):
         reroll.clicked.connect(controller.reroll)
         row.addWidget(reroll)
         if full:
-            each = QCheckBox("new each Play", self)
+            each = QToolButton(self)
+            each.setText("auto")
+            each.setCheckable(True)
+            each.setAutoRaise(True)
             each.setChecked(controller.reroll_on_play)
-            each.setToolTip("Roll a new seed every time playback starts from 0")
+            each.setToolTip("New seed every time playback starts from 0")
             each.toggled.connect(lambda checked: setattr(controller, "reroll_on_play", checked))
             row.addWidget(each)
         row.addWidget(_separator(self))
 
-        self.position_button = tool_button(self, "listener", "Edit the play position (listener) used for distance and panning", text=" ")
+        self.position_button = tool_button(self, "listener", "Play position (listener)", text=" ")
         self.position_button.clicked.connect(self.position_requested)
         row.addWidget(self.position_button)
 
@@ -107,7 +111,6 @@ class TransportBar(QWidget):
 
         if full:
             row.addWidget(_separator(self))
-            row.addWidget(QLabel("Zoom", self))
             zoom_out = tool_button(self, "zoom_out", "Zoom out (wheel)")
             zoom_out.clicked.connect(lambda: self.zoom_requested.emit(1.25))
             zoom_in = tool_button(self, "zoom_in", "Zoom in (wheel)")
@@ -128,11 +131,7 @@ class TransportBar(QWidget):
                 row.addWidget(widget)
             row.addWidget(_separator(self))
 
-        view = tool_button(
-            self, "collapse" if full else "expand",
-            "Back to the compact strip" if full else "Open the Preview Timeline dock (F11)",
-            text="Collapse" if full else "Expand",
-        )
+        view = tool_button(self, "collapse" if full else "expand", "Collapse to the strip (F11)" if full else "Expand to the timeline dock (F11)")
         view.clicked.connect(self.toggle_view_requested)
         row.addWidget(view)
 
@@ -160,4 +159,4 @@ class TransportBar(QWidget):
         self.message_label.setToolTip(text)
 
     def _update_position(self, position) -> None:
-        self.position_button.setText("{:.0f}, {:.0f}, {:.0f}  \u2026".format(*position))
+        self.position_button.setText("{:.0f} {:.0f} {:.0f}".format(*position))

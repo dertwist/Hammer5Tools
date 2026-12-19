@@ -6,17 +6,15 @@ import math
 import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -59,14 +57,12 @@ def describe_source(node: dict, instance: dict | None) -> str:
     info = node.get("info", {})
     name = short_name(node["event"])
     if instance is None:
-        return f"{name}  no vsnd"
+        return ""
     if info.get("randomize_position_max_radius"):
-        low = info.get("randomize_position_min_radius", 0)
-        return f"{name}  ring {low:g}-{info['randomize_position_max_radius']:g} u, seed-picked per instance"
+        return f"{name}\tring {info.get('randomize_position_min_radius', 0):g}-{info['randomize_position_max_radius']:g}"
     if instance["position"] is None:
-        return f"{name}  2D (no position)"
-    kind = "relative" if info.get("relative") else "world"
-    return f"{name}  {kind} {instance['distance']:.0f} u -> {instance['distanceGain']:.2f}"
+        return f"{name}\t2D"
+    return f"{name}\t{instance['distance']:.0f} u \u00b7 {instance['distanceGain']:.2f}"
 
 
 class _View(QWidget):
@@ -123,7 +119,8 @@ class TopView(_View):
         self._scale: float | None = None
         self._center = QPointF(0, 0)
         self._pan: tuple[QPointF, QPointF] | None = None
-        self.setMinimumSize(420, 320)
+        self.setMinimumSize(320, 260)
+        self.setToolTip("Top view. Drag: move listener, wheel: zoom, middle-drag: pan, Shift: snap")
 
     def fit(self) -> None:
         points = [*self._sources(), self._controller.listener]
@@ -167,8 +164,7 @@ class TopView(_View):
                 for radius in (info.get("randomize_position_min_radius", 0), ring):
                     if radius > 0:
                         painter.drawEllipse(center, radius * self._scale, radius * self._scale)
-                painter.drawText(QRectF(center.x() - 150, center.y() - ring * self._scale - 18, 300, 16), Qt.AlignmentFlag.AlignCenter,
-                                 f"{short_name(node['event'])} ring {info.get('randomize_position_min_radius', 0):g}-{ring:g} u")
+                painter.drawText(QRectF(center.x() - 100, center.y() - ring * self._scale - 16, 200, 14), Qt.AlignmentFlag.AlignCenter, short_name(node["event"]))
             if instance is None or instance["position"] is None or ring:
                 continue
             source = self.to_screen(instance["position"][0], instance["position"][1])
@@ -178,22 +174,13 @@ class TopView(_View):
                 for radius in (full, silent):
                     if radius > 0:
                         painter.drawEllipse(source, radius * self._scale, radius * self._scale)
-                painter.setPen(QColor(active.text_muted))
-                painter.drawText(source + QPointF(14, 26), f"full <= {full:.0f} u, silent >= {silent:.0f} u")
             painter.setPen(QPen(QColor(active.text_muted), 1, Qt.PenStyle.DashLine))
             painter.drawLine(here, source)
             painter.setPen(QColor(active.text))
-            painter.drawText((here + source) / 2 + QPointF(6, -4), f"{instance['distance']:.0f} u -> {instance['distanceGain']:.2f}")
-            painter.drawText(source + QPointF(14, 12), "{} ({:.0f}, {:.0f})".format(short_name(node["event"]), *instance["position"][:2]))
+            painter.drawText(source + QPointF(12, 4), short_name(node["event"]))
         for position in self._sources():
             self._icon(painter, self._source_icon, self.to_screen(position[0], position[1]), 20)
-        self._icon(painter, self._listener_icon, here, 34)
-        painter.setPen(QColor(active.text))
-        painter.drawText(QRectF(here.x() - 60, here.y() + 18, 120, 16), Qt.AlignmentFlag.AlignCenter, f"(x: {listener[0]:.0f}, y: {listener[1]:.0f})")
-        painter.setPen(QColor(active.text_muted))
-        painter.drawText(QRectF(8, 4, self.width() - 16, 16), Qt.AlignmentFlag.AlignLeft, "Top (X right, Y up)")
-        painter.drawText(QRectF(8, self.height() - 20, self.width() - 16, 16), Qt.AlignmentFlag.AlignRight,
-                         "wheel = zoom, middle-drag = pan, Shift = snap to 16 u")
+        self._icon(painter, self._listener_icon, here, 30)
 
     def _paint_grid(self, painter: QPainter, active) -> None:
         grid = float(self._window.grid_spin.value())
@@ -254,7 +241,8 @@ class SideView(_View):
 
     def __init__(self, window: PlayPositionWindow) -> None:
         super().__init__(window)
-        self.setFixedWidth(130)
+        self.setFixedWidth(70)
+        self.setToolTip("Height (Z). Drag vertically.")
 
     def _scale(self) -> float:
         values = [abs(position[2]) for position in self._sources()] + [abs(self._controller.listener[2])]
@@ -280,17 +268,8 @@ class SideView(_View):
         painter.drawLine(QPointF(0, self._y(0)), QPointF(self.width(), self._y(0)))
         listener_z = self._controller.listener[2]
         for position in self._sources():
-            point = QPointF(self.width() * 0.68, self._y(position[2]))
-            self._icon(painter, self._source_icon, point, 18)
-            painter.setPen(QColor(active.text_muted))
-            painter.drawText(point + QPointF(12, 4), f"{position[2]:.0f}")
-        here = QPointF(self.width() * 0.35, self._y(listener_z))
-        self._icon(painter, self._listener_icon, here, 34)
-        painter.setPen(QColor(active.text))
-        painter.drawText(QRectF(0, here.y() + 18, self.width() * 0.7, 16), Qt.AlignmentFlag.AlignCenter, f"(Z: {listener_z:.0f})")
-        painter.setPen(QColor(active.text_muted))
-        painter.drawText(QRectF(6, 4, self.width() - 12, 16), Qt.AlignmentFlag.AlignLeft, "Side (Z)")
-        painter.drawText(QRectF(6, self.height() - 20, self.width() - 12, 16), Qt.AlignmentFlag.AlignLeft, "drag vertically")
+            self._icon(painter, self._source_icon, QPointF(self.width() * 0.72, self._y(position[2])), 16)
+        self._icon(painter, self._listener_icon, QPointF(self.width() * 0.35, self._y(listener_z)), 30)
 
     def _drag_to(self, event) -> None:
         z = (self.height() / 2 - event.position().y()) / self._scale()
@@ -304,22 +283,19 @@ class PlayPositionWindow(QDialog):
     def __init__(self, controller: PreviewController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
-        self.resize(980, 560)
-        root = QVBoxLayout(self)
-        body = QHBoxLayout()
-        root.addLayout(body, 1)
+        self.resize(760, 430)
+        body = QHBoxLayout(self)
+        body.setContentsMargins(6, 6, 6, 6)
+        body.setSpacing(4)
 
-        self.curve_box = QCheckBox("Distance-curve rings", self)
-        self.ring_box = QCheckBox("Random-position rings", self)
-        self.snap_box = QCheckBox("Snap to 16 u", self)
+        self.curve_box = self._toggle("Falloff", "Distance-curve rings around world sources", True)
+        self.ring_box = self._toggle("Rings", "Random-position rings", True)
+        self.snap_box = self._toggle("Snap", "Snap the listener to 16 u (or hold Shift)", False)
         self.grid_spin = QSpinBox(self)
         self.grid_spin.setRange(16, 4096)
         self.grid_spin.setSingleStep(16)
         self.grid_spin.setValue(128)
-        self.grid_spin.setSuffix(" u")
-        for box in (self.curve_box, self.ring_box):
-            box.setChecked(True)
-            box.toggled.connect(self._repaint)
+        self.grid_spin.setToolTip("Grid size (u)")
         self.grid_spin.valueChanged.connect(self._repaint)
 
         self.top_view = TopView(self)
@@ -330,8 +306,9 @@ class PlayPositionWindow(QDialog):
             view.moved.connect(controller.set_listener)
 
         panel = QVBoxLayout()
-        panel.addWidget(self._heading("Listener"))
+        panel.setSpacing(3)
         form = QFormLayout()
+        form.setVerticalSpacing(2)
         self._spins = []
         for index, axis in enumerate("XYZ"):
             spin = QDoubleSpinBox(self)
@@ -343,63 +320,58 @@ class PlayPositionWindow(QDialog):
             self._spins.append(spin)
             form.addRow(axis, spin)
         panel.addLayout(form)
-        paste = QPushButton("Paste from getpos / clipboard", self)
-        paste.setToolTip("Paste the output of the CS2 console command getpos (setpos x y z;setang ...)")
-        paste.clicked.connect(self._paste)
-        origin = QPushButton("Origin", self)
-        origin.clicked.connect(lambda: controller.set_listener((0.0, 0.0, 0.0)))
-        at_source = QPushButton("At source", self)
-        at_source.setToolTip("Stand on the first positioned source")
-        at_source.clicked.connect(self._at_source)
-        buttons = QGridLayout()
-        buttons.addWidget(paste, 0, 0, 1, 2)
-        buttons.addWidget(origin, 1, 0)
-        buttons.addWidget(at_source, 1, 1)
-        for button in (paste, origin, at_source):
-            button.setProperty("h5Component", "legacyButton")
-        panel.addLayout(buttons)
 
-        panel.addWidget(self._heading("Sources (selected event + children)"))
+        actions = QHBoxLayout()
+        actions.setSpacing(2)
+        for icon, text, tip, slot in (
+            (":/icons/content_paste_24dp.svg", "", "Paste getpos output from the clipboard (setpos x y z)", self._paste),
+            ("", "0", "Move to the origin", lambda: controller.set_listener((0.0, 0.0, 0.0))),
+            (":/icons/place_item_24dp.svg", "", "Stand on the first positioned source", self._at_source),
+        ):
+            button = QToolButton(self)
+            if icon:
+                button.setIcon(QIcon(icon))
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setAutoRaise(True)
+            button.clicked.connect(slot)
+            actions.addWidget(button)
+        actions.addStretch(1)
+        panel.addLayout(actions)
+
         self.sources_label = QLabel(self)
-        self.sources_label.setWordWrap(True)
+        self.sources_label.setProperty("h5Component", "soundeventPreviewNote")
         self.sources_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         panel.addWidget(self.sources_label)
+        panel.addStretch(1)
 
-        panel.addWidget(self._heading("View"))
-        for box in (self.curve_box, self.ring_box, self.snap_box):
-            panel.addWidget(box)
+        view_row = QHBoxLayout()
+        view_row.setSpacing(2)
+        for widget in (self.curve_box, self.ring_box, self.snap_box):
+            view_row.addWidget(widget)
+        panel.addLayout(view_row)
         grid_row = QHBoxLayout()
         grid_row.addWidget(QLabel("Grid", self))
         grid_row.addWidget(self.grid_spin, 1)
         panel.addLayout(grid_row)
-        note = QLabel("Listener faces +X (VRF convention); stereo pan follows that.", self)
-        note.setWordWrap(True)
-        note.setProperty("h5Component", "soundeventPreviewNote")
-        panel.addWidget(note)
-        panel.addStretch(1)
-        close = QPushButton("Close", self)
-        close.setProperty("h5Component", "legacyButton")
-        close.clicked.connect(self.close)
-        panel.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
         side = QWidget(self)
-        side.setFixedWidth(250)
+        side.setFixedWidth(200)
         side.setLayout(panel)
         body.addWidget(side)
-
-        for text in ("Changes apply live: dragging re-simulates the running preview with the same seed, so distance gains and pans update.",
-                     "Position is per editor session (not saved in the .vsndevts); it is shared by all events, like a play-test spot on the map."):
-            label = QLabel(text, self)
-            label.setProperty("h5Component", "soundeventPreviewNote")
-            root.addWidget(label)
 
         controller.listener_changed.connect(self._sync_spins)
         controller.schedule_changed.connect(self._update_sources)
         self._update_sources(controller.schedule)
 
-    def _heading(self, text: str) -> QLabel:
-        label = QLabel(text, self)
-        label.setProperty("h5Component", "soundeventPreviewHeading")
-        return label
+    def _toggle(self, text: str, tip: str, checked: bool) -> QToolButton:
+        button = QToolButton(self)
+        button.setText(text)
+        button.setToolTip(tip)
+        button.setCheckable(True)
+        button.setChecked(checked)
+        button.setAutoRaise(True)
+        button.toggled.connect(self._repaint)
+        return button
 
     def _repaint(self) -> None:
         self.top_view.update()
@@ -407,8 +379,9 @@ class PlayPositionWindow(QDialog):
 
     def _update_sources(self, schedule) -> None:
         self.setWindowTitle(f"Play position - {self.controller.event_name or 'no event'}")
-        rows = [describe_source(node, instance) for node, instance in source_rows(schedule)]
-        self.sources_label.setText("\n".join(rows) or "No event selected.")
+        rows = [row for row in (describe_source(node, instance) for node, instance in source_rows(schedule)) if row]
+        self.sources_label.setText("<table>" + "".join(
+            "<tr><td>{}</td><td style='padding-left:8px'>{}</td></tr>".format(*row.split("\t")) for row in rows) + "</table>")
 
     def _on_spin(self) -> None:
         position = tuple(spin.value() for spin in self._spins)

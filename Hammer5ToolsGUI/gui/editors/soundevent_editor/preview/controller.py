@@ -225,14 +225,10 @@ class PreviewController(QObject):
         files = {instance["file"] for instance in self.schedule["instances"]}
         decoded = [self._sounds[path] for path in files if self._sounds.get(path) is not None]
         megabytes = sum(sound.samples.nbytes for sound in decoded) / 1e6
-        parts = [
-            f"{len(self.schedule['instances'])} instances in 0-{self.schedule['computedUntil']:.0f} s",
-            f"decoded {len(decoded)} of {len(files)} files ({megabytes:.1f} MB)",
-            f"{OUTPUT_RATE // 1000} kHz",
-        ]
+        parts = [f"{len(self.schedule['instances'])} instances", f"{len(decoded)}/{len(files)} files, {megabytes:.1f} MB"]
         if self.schedule.get("missing"):
             parts.append("missing: " + ", ".join(self.schedule["missing"][:3]))
-        return "  |  ".join(parts)
+        return "  \u00b7  ".join(parts)
 
     def duration(self) -> float:
         if not self.schedule:

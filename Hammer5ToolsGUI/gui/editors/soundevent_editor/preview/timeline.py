@@ -13,10 +13,10 @@ from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 from gui.editors.soundevent_editor.preview.controller import PEAK_BUCKET, PreviewController
 from gui.styles import theme
 
-RULER_HEIGHT = 20
-LABEL_WIDTH = 230
-MINIMAP_HEIGHT = 26
-FLAG_SIZE = 15
+RULER_HEIGHT = 16
+LABEL_WIDTH = 180
+MINIMAP_HEIGHT = 14
+FLAG_SIZE = 13
 MARKER_LETTERS = {"delay": "D", "child": "C", "loop": "L", "end": "E", "stop": "X"}
 
 
@@ -150,7 +150,7 @@ class TimelineView(QWidget):
     def _lane_height(self, track: QRectF) -> float:
         count = max(len(self._controller.schedule["nodes"]), 1)
         height = track.height() / count
-        return height if self._compact else min(max(height, 34), 72)
+        return height if self._compact else min(max(height, 30), 56)
 
     def _x(self, seconds: float, track: QRectF) -> float:
         return track.left() + (seconds - self._view_start) / (self._view_end - self._view_start) * track.width()
@@ -201,8 +201,6 @@ class TimelineView(QWidget):
     def _paint_ruler(self, painter: QPainter, track: QRectF, schedule: dict, active) -> None:
         painter.fillRect(QRectF(0, 0, self.width(), RULER_HEIGHT), QColor(active.surface_raised))
         painter.setPen(QColor(active.text_muted))
-        computed = f"{self._view_start:.0f} - {self._view_end:.0f} s of {schedule['computedUntil']:.0f} s computed"
-        painter.drawText(QRectF(6, 0, LABEL_WIDTH - 10, RULER_HEIGHT), Qt.AlignmentFlag.AlignVCenter, computed)
         step = _nice_step(self._view_end - self._view_start, track.width())
         tick = math.floor(self._view_start / step) * step
         while tick <= self._view_end:
@@ -213,7 +211,7 @@ class TimelineView(QWidget):
             tick += step
 
     def _flag_rects(self, header: QRectF) -> tuple[QRectF, QRectF]:
-        top = header.top() + 5
+        top = header.top() + 3
         return (QRectF(header.right() - 2 * FLAG_SIZE - 10, top, FLAG_SIZE, FLAG_SIZE),
                 QRectF(header.right() - FLAG_SIZE - 6, top, FLAG_SIZE, FLAG_SIZE))
 
@@ -225,17 +223,17 @@ class TimelineView(QWidget):
         painter.fillRect(QRectF(header.left(), header.top() + 3, 3, header.height() - 6), color)
         text_left = 8 + depth * 12
         mute_rect, solo_rect = self._flag_rects(header)
-        name_rect = QRectF(text_left, header.top() + 3, mute_rect.left() - text_left - 4, 16)
+        name_rect = QRectF(text_left, header.top() + 1, mute_rect.left() - text_left - 4, 16)
         painter.setPen(QColor(active.error if node["missing"] else active.text))
         name = node["event"] + (" ~" if node["approximate"] else "")
         painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter, painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(name_rect.width())))
-        if header.height() >= 30:
+        if header.height() >= 28:
             font = painter.font()
             small = QFont(font)
             small.setPointSizeF(max(font.pointSizeF() - 1.5, 6.5))
             painter.setFont(small)
             painter.setPen(QColor(active.text_muted))
-            summary_rect = QRectF(text_left, header.top() + 19, header.width() - text_left - 6, 14)
+            summary_rect = QRectF(text_left, header.top() + 15, header.width() - text_left - 6, 13)
             summary = "missing event" if node["missing"] else lane_summary(schedule, node)
             painter.drawText(summary_rect, Qt.AlignmentFlag.AlignVCenter, painter.fontMetrics().elidedText(summary, Qt.TextElideMode.ElideRight, int(summary_rect.width())))
             painter.setFont(font)
@@ -326,8 +324,6 @@ class TimelineView(QWidget):
     def _paint_minimap(self, painter: QPainter, schedule: dict, row_of: dict, colors: list[QColor], active) -> None:
         rect = self._minimap_rect()
         painter.fillRect(QRectF(0, rect.top() - 2, self.width(), MINIMAP_HEIGHT), QColor(active.surface_raised))
-        painter.setPen(QColor(active.text_muted))
-        painter.drawText(QRectF(6, rect.top(), LABEL_WIDTH - 10, rect.height()), Qt.AlignmentFlag.AlignVCenter, "overview  (drag = scroll)")
         total = self._total()
         rows = max(len(schedule["nodes"]), 1)
         row_height = rect.height() / rows
