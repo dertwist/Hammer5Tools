@@ -3,6 +3,7 @@
     <file alias="icons/steam_logo_2.png">assets/icons/app/steam_logo_2.png</file>
     <file alias="icons/steam_logo.png">assets/icons/app/steam_logo.png</file>
     <file alias="icons/hammer_icon.png">assets/icons/app/hammer_icon.png</file>
+    <file alias="icons/player_character.png">assets/icons/app/player_character.png</file>
     <file alias="icons/blender_logo.png">assets/icons/app/blender_logo.png</file>
     <file alias="icons/gumroad_logo.png">assets/icons/app/gumroad_logo.png</file>
     <file alias="icons/git.png">assets/icons/app/git.png</file>

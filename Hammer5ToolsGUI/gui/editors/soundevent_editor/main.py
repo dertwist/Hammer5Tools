@@ -415,8 +415,33 @@ class SoundEventEditorMainWindow(QMainWindow):
         self.PropertiesWindow = SoundEventEditorPropertiesWindow(tree=self.ui.hierarchy_widget, undo_stack=self.undo_stack)
         self.ui.frame.layout().addWidget(self.PropertiesWindow)
         self.PropertiesWindow.edited.connect(self.update_properties_window)
-        # Transport sits under the properties it applies to.
-        self.PropertiesWindow.ui.verticalLayout_3.addWidget(self.soundevent_player_widget)
+        # Local preview strip (with the CS2 transport folded inside) sits under the properties it applies to.
+        self._init_preview()
+
+    def _init_preview(self):
+        from gui.editors.soundevent_editor.preview.controller import PreviewController
+        from gui.editors.soundevent_editor.preview.strip import PreviewStrip
+        from gui.editors.soundevent_editor.preview.timeline import TimelineView
+
+        self.preview_controller = PreviewController(lambda: self.ui.hierarchy_widget.soundevent_document.events, self)
+        self.preview_strip = PreviewStrip(self.preview_controller, self.soundevent_player_widget, self)
+        self.PropertiesWindow.ui.verticalLayout_3.addWidget(self.preview_strip)
+
+        # The timeline dock spans only the central editor: side docks keep the full window height.
+        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.preview_timeline_dock = QDockWidget("Preview Timeline", self)
+        self.preview_timeline_dock.setObjectName("previewTimelineDock")
+        self.preview_timeline_dock.setAllowedAreas(Qt.DockWidgetArea.BottomDockWidgetArea | Qt.DockWidgetArea.TopDockWidgetArea)
+        self.preview_timeline_dock.setWidget(TimelineView(self.preview_controller, compact=False, parent=self.preview_timeline_dock))
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.preview_timeline_dock)
+        self.preview_timeline_dock.hide()
+        self.preview_strip.expand_requested.connect(self._show_preview_timeline)
+
+    def _show_preview_timeline(self):
+        self.preview_timeline_dock.show()
+        self.preview_timeline_dock.raise_()
+        self.resizeDocks([self.preview_timeline_dock], [260], Qt.Vertical)
 
     PropertiesWindowInit = init_properties_window
 
@@ -497,6 +522,8 @@ class SoundEventEditorMainWindow(QMainWindow):
             return
         _data = self.PropertiesWindow.value
         self.update_hierarchy_item(item, _data)
+        if hasattr(self, 'preview_controller'):
+            self.preview_controller.invalidate()
         self.update_properties_label()
         if hasattr(self, 'property_browser_widget'):
             # .value was just rebuilt from the frames — walking them again here
@@ -718,6 +745,8 @@ class SoundEventEditorMainWindow(QMainWindow):
         # Delegate switching logic to PropertiesWindow so it can suppress undo pushes
         try:
             self.PropertiesWindow.switch_to_item(current_item)
+            if hasattr(self, 'preview_controller'):
+                self.preview_controller.set_event(current_item.text(0) if current_item else None)
             # Update the header label to reflect the currently selected element.
             # Skip during undo/redo — the label will be refreshed when _restore_state
             # emits 'edited' and PropertiesWindowUpdate runs.
@@ -1011,6 +1040,8 @@ class SoundEventEditorMainWindow(QMainWindow):
         self.settings.setValue("SoundEventEditorMainWindow/windowState", self.saveState())
     def closeEvent(self, event):
         self._save_user_prefs()
+        if hasattr(self, 'preview_controller'):
+            self.preview_controller.shutdown()
         if hasattr(self, 'audio_player_widget') and self.audio_player_widget:
             self.audio_player_widget.cleanup()
         # Stop the background VPK scanners and decode threads before this editor

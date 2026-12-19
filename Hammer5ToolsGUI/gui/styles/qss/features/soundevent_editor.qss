@@ -384,3 +384,8 @@ QLabel[h5Component="soundeventDbInfoBadge"][h5ColorRole="97979c"] { color: @hex_
 QFrame[h5Component="soundeventGroupHeader"] QCheckBox#show_child {
     padding-right: 8px;
 }
+
+/* preview/strip.py: schedule diagnostics next to the local preview transport. */
+QLabel[h5Component="soundeventPreviewMessage"] {
+    color: @warning;
+}
