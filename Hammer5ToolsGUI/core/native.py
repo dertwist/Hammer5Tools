@@ -215,6 +215,16 @@ class SmartPropNativeClient:
             *self._buffer_arguments(payload),
         ))
 
+    def soundevents_text_to_json(self, text: str):
+        """Parses ``.vsndevts`` KV3 text to plain values, keeping integers and floats apart."""
+        try:
+            function = getattr(self._library, "h5t_soundevents_text_to_json")
+        except AttributeError as error:
+            raise NativeCoreError("Core lacks h5t_soundevents_text_to_json; publish the updated NativeAOT library") from error
+        function.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int)]
+        function.restype = ctypes.c_int
+        return json.loads(self._invoke(function, *self._buffer_arguments(text.encode("utf-8"))))
+
     def vpk_open(self) -> int:
         """Opens a native VPK index handle. Must be closed with :meth:`vpk_close`."""
         return int(self._library.h5t_vpk_open())

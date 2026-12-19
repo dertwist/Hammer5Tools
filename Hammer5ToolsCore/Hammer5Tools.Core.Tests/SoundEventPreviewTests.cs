@@ -193,6 +193,23 @@ public sealed class SoundEventPreviewTests
     }
 
     [Test]
+    public async Task VsndevtsTextParsesToJsonKeepingIntegersAndFloatsApart()
+    {
+        var json = SoundEventText.ToJson("""
+            ev = { type = "csgo_mega" volume = 1.0 count = 3 pitch = 0.1 enable = true files = [ "a.vsnd", "b.vsnd" ] curve = [ [ 0, 1.5 ] ] }
+            """);
+        using var document = JsonDocument.Parse(json);
+        var ev = document.RootElement.GetProperty("ev");
+
+        await Assert.That(ev.GetProperty("volume").GetRawText()).IsEqualTo("1.0");
+        await Assert.That(ev.GetProperty("pitch").GetDouble()).IsEqualTo(0.1);
+        await Assert.That(ev.GetProperty("enable").GetBoolean()).IsTrue();
+        await Assert.That(ev.GetProperty("files")[1].GetString()).IsEqualTo("b.vsnd");
+        await Assert.That(ev.GetProperty("count").GetRawText()).IsEqualTo("3");
+        await Assert.That(ev.GetProperty("curve")[0][0].GetRawText()).IsEqualTo("0");
+    }
+
+    [Test]
     public async Task WithoutADistanceCurveTheVolumeDoesNotFallOff()
     {
         var bank = new SoundEventBank();

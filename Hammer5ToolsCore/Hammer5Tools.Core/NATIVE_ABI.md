@@ -35,7 +35,9 @@ returns the deterministic schedule JSON (`nodes`, `instances`, `markers`,
 path, ...)` returns `0` with the binary `H5PC` layout (u16 version, u16 channels,
 u32 rate, i64 frames, i64 loopStart (-1 none), i64 loopEnd, u32 data offset,
 float32 interleaved samples), `1` with an empty buffer when the sound is not
-found, or a negative status with a JSON error.
+found, or a negative status with a JSON error. `h5t_soundevents_text_to_json(text,
+length, ...)` parses `.vsndevts` KV3 text (header and outer braces optional) to JSON;
+integers stay integers and floating-point values keep a decimal point.
 
 The map viewer adds additive UTF-8 JSON request / JSON response exports
 (`ViewerApi.cs`); the ABI version is unchanged. `h5t_viewer_prepare_json`

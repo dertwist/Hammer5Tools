@@ -866,6 +866,10 @@ class CoreBridge:
         })
         return tuple(groups)
 
+    def parse_soundevents_text(self, text: str):
+        """Parses ``.vsndevts`` KV3 text (header optional) through Core."""
+        return self._smartprop_native().soundevents_text_to_json(text)
+
     def read_compiled_resource(self, vpk_path: str, resource_path: str, *, soundevents: bool = False) -> CompiledResourceData | None:
         """Reads and decodes a compiled sound or SoundEvent through Core."""
         result = self._smartprop_native().read_compiled_resource({

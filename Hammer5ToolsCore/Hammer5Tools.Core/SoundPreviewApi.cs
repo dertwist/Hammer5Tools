@@ -26,6 +26,12 @@ internal static unsafe class SoundPreviewApi
         return handle;
     }
 
+    /// <summary>Parses <c>.vsndevts</c> KV3 text into JSON; floating-point values keep a decimal point.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "h5t_soundevents_text_to_json", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TextToJson(byte* text, int length, byte** output, int* outputLength) =>
+        NativeInterop.Invoke(output, outputLength, () => System.Text.Encoding.UTF8.GetBytes(
+            Format.SoundEvents.SoundEventText.ToJson(NativeInterop.ReadUtf8(text, length))));
+
     [UnmanagedCallersOnly(EntryPoint = "h5t_sound_session_close", CallConvs = [typeof(CallConvCdecl)])]
     public static void Close(long handle)
     {

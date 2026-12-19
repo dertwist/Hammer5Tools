@@ -5,11 +5,33 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+import logging
+
 import keyvalues3 as kv3
 from gui.editors.soundevent_editor.comment_handler import (
     extract_vsndevts_comments,
     serialize_vsndevts_with_comments,
 )
+
+
+log = logging.getLogger(__name__)
+_HEADER = (
+    "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} "
+    "format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->"
+)
+
+
+def parse_kv3_text(text: str):
+    """Parses .vsndevts KV3 text (header optional) to plain values, through Core when it can."""
+    try:
+        from core.bridge.core import CoreBridge
+
+        return CoreBridge.instance().parse_soundevents_text(text)
+    except Exception as error:  # older Core library or no Core: the Python reader is ~100x slower but equivalent
+        log.debug("Core KV3 parse unavailable, using the Python reader: %s", error)
+    if "<!-- kv3 encoding:" not in text:
+        text = f"{_HEADER}\n{{{text}\n}}"
+    return kv3.textreader.KV3TextReader().parse(text).value
 
 
 @dataclass
@@ -24,15 +46,7 @@ class SoundEventDocument:
     @classmethod
     def from_text(cls, text: str) -> "SoundEventDocument":
         header, comments, footer = extract_vsndevts_comments(text)
-        if "<!-- kv3 encoding:" not in text:
-            parse_input = (
-                "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{"
-                + text
-                + "\n}"
-            )
-        else:
-            parse_input = text
-        data = kv3.textreader.KV3TextReader().parse(parse_input).value
+        data = parse_kv3_text(text)
         editor_info = data.pop("editor_info", None) if isinstance(data, dict) else None
         return cls(
             events=deepcopy(data) if isinstance(data, dict) else {},

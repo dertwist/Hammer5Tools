@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
     QMenu, QStyle, QVBoxLayout, QWidget,
 )
 
-from gui.common import Kv3ToJson, SoundEventEditor_path
+from gui.common import SoundEventEditor_path
+from gui.editors.soundevent_editor.document_model import parse_kv3_text
 from core.bridge.core import CoreBridge
 from gui.settings.common import get_cs2_path, get_settings_bool
 from gui.editors.soundevent_editor.thread_parking import park
@@ -93,13 +94,9 @@ def extract_vsndevts_file(
 
 def parse_vsndevts_text(content: str, source_name: str) -> Dict[str, Dict[str, Any]]:
     try:
-        data = Kv3ToJson(content)
+        data = parse_kv3_text(content)
     except Exception:
-        try:
-            from keyvalues3.textreader import KV3TextReader
-            data = KV3TextReader().parse(content).value
-        except Exception:
-            return {}
+        return {}
     if not isinstance(data, dict):
         return {}
     events: Dict[str, Dict[str, Any]] = {}
