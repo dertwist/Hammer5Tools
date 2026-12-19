@@ -37,6 +37,10 @@ Editing `.vsmart` files manually is no longer necessary. The editor provides a v
 ### SoundEvent Editor
 Managing sounds is simplified. Explore, preview, and configure `.vsnd` files directly. The tool modifies the `soundevents_addon.vsndevts` file safely, allowing focus on the atmosphere rather than the syntax.
 
+<p align="center">
+  <img width="1415" height="883" alt="SoundEvent Editor preview timeline" src="https://github.com/user-attachments/assets/18bd7a40-d58a-481d-8996-2e7d6d81279a" />
+</p>
+
 ### Map Builder
 A streamlined interface for the compilation process. Whether it's a quick preview or a final bake with high-quality lighting, you can monitor your system's performance (CPU/RAM/GPU) in real-time while it works.
 
