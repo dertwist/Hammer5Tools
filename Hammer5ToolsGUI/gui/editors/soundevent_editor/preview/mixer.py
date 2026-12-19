@@ -138,6 +138,66 @@ def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RA
     return out
 
 
+class MasterCompressor:
+    """Peak compressor on the summed output, set like the game's final mix bus.
+
+    The game glues its mix with a fast, high-ratio compressor (threshold -6 dBFS, 40:1, 3.125 dB soft knee,
+    4 ms attack, 458 ms release, no makeup gain), so loud stacks are pulled down instead of clipping.
+    Gain is computed per control block of ``BLOCK`` frames and interpolated per sample.
+    """
+
+    BLOCK = 32
+    THRESHOLD_DB = -6.0
+    RATIO = 40.0
+    KNEE_DB = 3.125
+    ATTACK = 0.004
+    RELEASE = 0.458
+
+    def __init__(self, rate: int = OUTPUT_RATE) -> None:
+        step = self.BLOCK / rate
+        self._attack = math.exp(-step / self.ATTACK)
+        self._release = math.exp(-step / self.RELEASE)
+        self._reduction_db = 0.0
+
+    def reset(self) -> None:
+        self._reduction_db = 0.0
+
+    def _target(self, level_db: float) -> float:
+        over = level_db - self.THRESHOLD_DB
+        slope = 1.0 / self.RATIO - 1.0
+        if 2 * over < -self.KNEE_DB:
+            return 0.0
+        if 2 * over <= self.KNEE_DB:
+            return slope * (over + self.KNEE_DB / 2) ** 2 / (2 * self.KNEE_DB)
+        return slope * over
+
+    def process(self, mixed: numpy.ndarray) -> numpy.ndarray:
+        """Compresses (frames, 2) float audio in place and returns it."""
+        frames = mixed.shape[0]
+        if frames == 0:
+            return mixed
+        blocks = -(-frames // self.BLOCK)
+        peak = numpy.zeros(blocks * self.BLOCK, dtype=numpy.float32)
+        peak[:frames] = numpy.abs(mixed).max(axis=1)
+        levels = 20 * numpy.log10(numpy.maximum(peak.reshape(blocks, self.BLOCK).max(axis=1), 1e-9))
+        gains_db = numpy.empty(blocks + 1)
+        gains_db[0] = self._reduction_db
+        state = self._reduction_db
+        for index, level in enumerate(levels):
+            target = self._target(float(level))
+            coefficient = self._attack if target < state else self._release
+            state = target + coefficient * (state - target)
+            gains_db[index + 1] = state
+        self._reduction_db = state
+        if not gains_db.any():
+            return mixed
+        # Each block ramps from the previous block's gain to its own.
+        positions = numpy.arange(frames) / self.BLOCK
+        gain = 10 ** (numpy.interp(positions, numpy.arange(blocks + 1), gains_db) / 20)
+        mixed *= gain.astype(numpy.float32)[:, None]
+        return mixed
+
+
 class MixerDevice(QIODevice):
     """Sequential QIODevice the sink pulls from; voices and time can change while it plays."""
 
@@ -147,6 +207,7 @@ class MixerDevice(QIODevice):
         self._lock = threading.Lock()
         self._voices: list[Voice] = []
         self._time = 0.0
+        self._compressor = MasterCompressor(rate)
 
     def set_voices(self, voices: list[Voice]) -> None:
         with self._lock:
@@ -155,6 +216,7 @@ class MixerDevice(QIODevice):
     def seek_time(self, seconds: float) -> None:
         with self._lock:
             self._time = max(seconds, 0.0)
+            self._compressor.reset()
 
     def isSequential(self) -> bool:
         return True
@@ -169,7 +231,7 @@ class MixerDevice(QIODevice):
         with self._lock:
             voices, start = self._voices, self._time
             self._time += frames / self.rate
-        mixed = render(voices, start, frames, self.rate)
+        mixed = self._compressor.process(render(voices, start, frames, self.rate))
         return (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
 
     def writeData(self, data) -> int:

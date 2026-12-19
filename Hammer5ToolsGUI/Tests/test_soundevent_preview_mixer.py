@@ -1,6 +1,6 @@
 import numpy
 
-from gui.editors.soundevent_editor.preview.mixer import Voice, render, resample, stereo_gains
+from gui.editors.soundevent_editor.preview.mixer import MasterCompressor, Voice, render, resample, stereo_gains
 
 
 def _voice(samples, **overrides):
@@ -51,3 +51,16 @@ def test_fft_sizes_are_5_smooth():
     from gui.editors.soundevent_editor.preview.mixer import _smooth
 
     assert [_smooth(value) for value in (1, 7, 11, 97, 1000, 1025)] == [1, 8, 12, 100, 1000, 1080]
+
+
+def test_master_compressor_leaves_quiet_audio_and_pulls_loud_audio_below_full_scale():
+    import numpy
+
+    compressor = MasterCompressor()
+    quiet = numpy.full((4800, 2), 0.25, dtype=numpy.float32)
+    assert numpy.allclose(compressor.process(quiet.copy()), 0.25)
+
+    loud = numpy.full((48000, 2), 2.0, dtype=numpy.float32)
+    out = compressor.process(loud)
+    # After the attack settles, a +6 dBFS signal sits close to the -6 dBFS threshold.
+    assert out[-1, 0] < 0.55 and out[-1, 0] > 0.45
