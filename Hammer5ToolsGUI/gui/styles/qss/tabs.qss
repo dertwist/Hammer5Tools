@@ -97,7 +97,6 @@ QToolButton#titleBarClose {
     border-radius: 0px;
     min-width: 46px;
     max-width: 46px;
-    min-height: 30px;
     padding: 0px;
 }
 

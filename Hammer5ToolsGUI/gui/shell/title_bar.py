@@ -11,7 +11,7 @@ import ctypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QPoint, Qt
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
 
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
@@ -35,6 +35,7 @@ def install_title_bar(window) -> None:
     icon = QLabel()
     icon.setProperty(DRAG_PROPERTY, True)
     icon.setPixmap(window.windowIcon().pixmap(16, 16))
+    icon.setAlignment(Qt.AlignCenter)
     left_layout.addWidget(icon)
     tabs.setCornerWidget(left, Qt.TopLeftCorner)
 
@@ -53,6 +54,7 @@ def install_title_bar(window) -> None:
         button.setObjectName(name)
         button.setText(glyph)
         button.setFocusPolicy(Qt.NoFocus)
+        button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         button.clicked.connect(slot)
         right_layout.addWidget(button)
         buttons[name] = button
@@ -61,6 +63,7 @@ def install_title_bar(window) -> None:
     tabs.setProperty(DRAG_PROPERTY, True)
 
     window._title_bar = _TitleBar(window, buttons["titleBarMaximize"])
+    window._corner_align = _CornerAlign(tabs.tabBar(), (left, right))
 
 
 def hit_test(window, pos: QPoint) -> int:
@@ -80,6 +83,25 @@ def _is_drag_area(window, pos: QPoint) -> bool:
     if child is bar:
         return bar.tabAt(bar.mapFrom(window, pos)) < 0
     return child is None or child.property(DRAG_PROPERTY) is True
+
+
+class _CornerAlign(QObject):
+    """Pins the corner widgets to the tab row's top and height; QTabWidget offsets them otherwise."""
+
+    def __init__(self, bar, corners):
+        super().__init__(bar)
+        self.bar = bar
+        self.corners = corners
+        for widget in (bar, *corners):
+            widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Move, QEvent.Resize):
+            top, height = self.bar.y(), self.bar.height()
+            for corner in self.corners:
+                if corner.y() != top or corner.height() != height:
+                    corner.setGeometry(corner.x(), top, corner.width(), height)
+        return False
 
 
 class _TitleBar(QObject):
