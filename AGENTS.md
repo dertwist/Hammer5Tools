@@ -69,8 +69,11 @@ for display.
 The Hammer map viewer renders in Core: `Rendering/MapViewer/` prepares a source
 VMAP without OpenGL (`MapViewerScene`) and draws it with VRF's renderer into a
 caller-owned OpenGL 4.6 context (`MapViewerRenderer`), exposed through the
-`h5t_viewer_*` exports in `ViewerApi.cs`. `gui/editors/hammer_viewer/` owns the
-viewport, camera and docks only. Its tab exists only when running from source
+`h5t_viewer_*` exports in `ViewerApi.cs`. Entities go through VRF's own Hammer
+editor helpers (`MapViewerEntity` implements `IHelperOwner`), which place their
+models, realtime light previews, sky, fog, tonemapping and icons.
+`gui/editors/hammer_viewer/` owns the viewport and docks only; it navigates with
+the SmartProp editor's camera and fly helpers. Its tab exists only when running from source
 (never in a frozen build). The automation tools `hammer5tools.map_viewer_outline`
 and `hammer5tools.map_viewer_render` call the same Core exports.
 
