@@ -529,7 +529,7 @@ def package_velopack(channel: str) -> str:
         '--releaseNotes', release_notes,
     ]
     if channel == 'stable':
-        command.extend(['--framework', 'net10.0-x64-desktop'])
+        command.extend(['--framework', 'net11.0-x64-desktop'])
     subprocess.run(command, cwd=cur_dir, check=True)
     print(f"Velopack {channel} distribution created in {output_root}")
     return output_root
