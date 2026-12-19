@@ -3,8 +3,10 @@
 import sys
 from types import SimpleNamespace
 
-from PySide6.QtGui import QUndoStack
-from PySide6.QtWidgets import QApplication, QMenu, QMenuBar, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QUndoStack
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMenuBar, QTabWidget, QVBoxLayout, QWidget
 
 app = QApplication.instance() or QApplication(sys.argv)
 
@@ -101,3 +103,53 @@ def test_undo_uses_the_editor_stack_otherwise():
     editor = SimpleNamespace(undo_stack=QUndoStack())
 
     assert menu_bar._undo_stack(_window_with_editor(editor)) is editor.undo_stack
+
+
+def test_embedded_menu_bars_are_hidden():
+    page, _menus = _page_with_menu_bar("File")
+    editor_menu = QMenu()
+
+    menu_bar.fill_editor_menu(editor_menu, page)
+
+    assert page.findChildren(QMenuBar)[0].isHidden()
+    page.close()
+
+
+def test_only_the_shown_document_contributes_its_menus():
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    documents = []
+    for title in ("Shown", "Hidden"):
+        document = QMainWindow()
+        document.menuBar().addMenu(title)
+        layout.addWidget(document)
+        documents.append(document)
+    page.show()
+    documents[1].hide()
+    editor_menu = QMenu()
+
+    menu_bar.fill_editor_menu(editor_menu, page)
+
+    assert [a.text() for a in editor_menu.actions()] == ["Shown"]
+    page.close()
+
+
+def test_editor_shortcuts_keep_working_once_their_menu_bar_is_hidden():
+    window = QMainWindow()
+    editor_menu = window.menuBar().addMenu("Editor")
+    page, menus = _page_with_menu_bar("File")
+    page.setParent(window)
+    window.setCentralWidget(page)
+    fired = []
+    save = menus[0].actions()[0]
+    save.setShortcut(QKeySequence("Ctrl+K"))
+    save.triggered.connect(lambda: fired.append(True))
+    window.show()
+    QTest.qWaitForWindowActive(window)
+
+    menu_bar.fill_editor_menu(editor_menu, page)
+    QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+
+    assert page.findChildren(QMenuBar)[0].isHidden()
+    assert fired == [True]
+    window.close()
