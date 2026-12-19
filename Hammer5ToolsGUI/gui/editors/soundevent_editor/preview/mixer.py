@@ -74,15 +74,18 @@ def resample(samples: numpy.ndarray, rate: int, target: int) -> numpy.ndarray:
 
 
 def stereo_gains(gain: float, position, listener) -> tuple[float, float]:
-    """Constant-power pan from the source azimuth; Source 2 faces +X with +Y on the left."""
+    """Level-only stand-in for the game's binaural rendering; Source 2 faces +X with +Y on the left.
+
+    The game sends a source at full gain to both ears and lets head shadow set the direction, so the near ear never
+    goes above ``gain`` and the far ear drops to half (-6 dB) for a source straight to the side.
+    """
     if position is None:
         return gain, gain
     dx, dy = position[0] - listener[0], position[1] - listener[1]
     if abs(dx) + abs(dy) < 1e-6:
         return gain, gain
     pan = -math.sin(math.atan2(dy, dx))  # -1 left .. 1 right
-    angle = (pan + 1) * math.pi / 4
-    return gain * math.cos(angle) * math.sqrt(2), gain * math.sin(angle) * math.sqrt(2)
+    return gain * (1 - 0.5 * max(pan, 0)), gain * (1 - 0.5 * max(-pan, 0))
 
 
 def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RATE) -> numpy.ndarray:

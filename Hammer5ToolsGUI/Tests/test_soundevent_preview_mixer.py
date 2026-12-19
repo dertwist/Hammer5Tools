@@ -42,7 +42,8 @@ def test_resample_keeps_a_tone_band_limited_and_in_time():
 def test_stereo_gains_pan_left_for_sources_on_positive_y():
     left, right = stereo_gains(1.0, (0, 100, 0), (0, 0, 0))
 
-    assert left > 0.99 and right < 0.01
+    assert (left, right) == (1.0, 0.5)
+    assert stereo_gains(1.0, (100, 0, 0), (0, 0, 0)) == (1.0, 1.0)
     assert stereo_gains(0.5, None, (0, 0, 0)) == (0.5, 0.5)
 
 
