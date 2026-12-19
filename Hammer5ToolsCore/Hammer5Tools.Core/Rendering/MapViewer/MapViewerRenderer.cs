@@ -122,6 +122,9 @@ internal sealed partial class MapViewerRenderer : IDisposable
             context = new RendererContext(files, log);
             graphics = context.Device.CreateContext();
             graphics.Begin();
+            // As VRF's own viewer does: without it the driver compiles each new shader variant on the GL thread.
+            GLEnvironment.Initialize(log);
+            GLEnvironment.EnableParallelShaderCompile();
             renderer = new VrfRenderer(context);
             text = new TextRenderer(context, renderer.Camera);
             hdr = Framebuffer.Prepare("Map viewer HDR", 4, 4, 4, ImageFormat.RGBA16161616F, ImageFormat.D32);
@@ -348,6 +351,19 @@ internal sealed partial class MapViewerRenderer : IDisposable
         }
 
         renderer.Scene.LightingInfo.StoreLights([.. renderer.Scene.AllNodes.OfType<SceneLight>()]);
+        // A map's baked cubemaps (env_cubemap_box through its bake cache) come as one cubemap array, and VRF then
+        // drops every environment map outside it, the default one too, leaving everything outside the baked boxes
+        // without ambient light; the bake may also be stale. Hammer's preview lights with neither, so keep the default.
+        renderer.Scene.LightingInfo.EnvMaps.RemoveAll(map => map.EnvMapTexture != environment);
+
+        // VRF's helpers leave choosing the map's one gradient fog to the host, as its own viewer does.
+        renderer.Scene.FogInfo.GradientFogActive = false;
+        renderer.Scene.FogInfo.GradientFog = null;
+        if (entities.FirstOrDefault(entity => entity.Classname == "env_gradient_fog" && !entity.KeyValues.GetBooleanProperty("startdisabled")) is { } fog)
+        {
+            renderer.Scene.FogInfo.GradientFog = SceneGradientFog.FromEntityProperties(renderer.Scene, fog.KeyValues);
+            renderer.Scene.FogInfo.GradientFogActive = true;
+        }
 
         foreach (var marker in scene.Markers)
         {
@@ -487,7 +503,20 @@ internal sealed partial class MapViewerRenderer : IDisposable
                 picker.Render(renderer, draw);
             }
 
-            renderer.Render(draw);
+            if (loading is null)
+            {
+                renderer.Render(draw);
+            }
+            else
+            {
+                // A draw waits for its shader to link, about a second per new variant even on the driver's
+                // threads; drawing only once everything is loaded lets them all compile at the same time.
+                hdr.Bind(FramebufferTarget.Framebuffer);
+                GL.Viewport(0, 0, width, height);
+                GL.ClearColor(background, background, background, 1);
+                GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+            }
+
             if (frame.ShowGrid)
             {
                 // VRF's fine grid spacing is 15 units; rescale its coordinate frame to the requested step.
