@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
+from gui.editors.soundevent_editor.preview.transport import ROW_HEIGHT, _separator
 from gui.styles import theme
 
 LISTENER_ICON = ":/icons/icons/player_character.png"
@@ -88,6 +89,14 @@ class _View(QWidget):
         return seen
 
     def _icon(self, painter: QPainter, pixmap: QPixmap, center: QPointF, size: float) -> None:
+        if pixmap.isNull():
+            # Stale compiled resources: still mark the spot (orange = listener, grey = source).
+            color = QColor("#f07c22") if pixmap is self._listener_icon else QColor("#bbbbbb")
+            painter.setPen(QPen(QColor("#202020"), 1.5))
+            painter.setBrush(color)
+            painter.drawEllipse(center, size / 4, size / 4)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            return
         painter.drawPixmap(QRectF(center.x() - size / 2, center.y() - size / 2, size, size), pixmap, QRectF(pixmap.rect()))
 
     def _snap(self, value: float, event) -> float:
@@ -288,14 +297,16 @@ class PlayPositionWindow(QDialog):
         body.setContentsMargins(6, 6, 6, 6)
         body.setSpacing(4)
 
-        self.curve_box = self._toggle("Falloff", "Distance-curve rings around world sources", True)
-        self.ring_box = self._toggle("Rings", "Random-position rings", True)
-        self.snap_box = self._toggle("Snap", "Snap the listener to 16 u (or hold Shift)", False)
+        self.curve_box = self._toggle(":/icons/radio_button_unchecked_24dp.svg", "Show distance falloff rings (full / silent)", True)
+        self.ring_box = self._toggle(":/valve_common/icons/tools/hammer/randomize_choices.png", "Show random-position rings", True)
+        self.snap_box = self._toggle(":/valve_common/icons/tools/hammer/toggle_snap_grid.png", "Snap the listener to 16 u (or hold Shift)", False)
         self.grid_spin = QSpinBox(self)
         self.grid_spin.setRange(16, 4096)
         self.grid_spin.setSingleStep(16)
         self.grid_spin.setValue(128)
         self.grid_spin.setToolTip("Grid size (u)")
+        self.grid_spin.setPrefix("grid ")
+        self.grid_spin.setFixedHeight(ROW_HEIGHT)
         self.grid_spin.valueChanged.connect(self._repaint)
 
         self.top_view = TopView(self)
@@ -315,6 +326,7 @@ class PlayPositionWindow(QDialog):
             spin.setRange(-65536, 65536)
             spin.setDecimals(0)
             spin.setSingleStep(16)
+            spin.setFixedHeight(ROW_HEIGHT)
             spin.setValue(controller.listener[index])
             spin.valueChanged.connect(self._on_spin)
             self._spins.append(spin)
@@ -323,19 +335,17 @@ class PlayPositionWindow(QDialog):
 
         actions = QHBoxLayout()
         actions.setSpacing(2)
-        for icon, text, tip, slot in (
-            (":/icons/content_paste_24dp.svg", "", "Paste getpos output from the clipboard (setpos x y z)", self._paste),
-            ("", "0", "Move to the origin", lambda: controller.set_listener((0.0, 0.0, 0.0))),
-            (":/icons/place_item_24dp.svg", "", "Stand on the first positioned source", self._at_source),
+        for icon, tip, slot in (
+            (":/valve_common/icons/tools/common/paste.png", "Paste getpos output from the clipboard (setpos x y z)", self._paste),
+            (":/valve_common/icons/tools/common/home.png", "Move to the origin (0 0 0)", lambda: controller.set_listener((0.0, 0.0, 0.0))),
+            (SOURCE_ICON, "Stand on the first positioned source", self._at_source),
         ):
-            button = QToolButton(self)
-            if icon:
-                button.setIcon(QIcon(icon))
-            button.setText(text)
-            button.setToolTip(tip)
-            button.setAutoRaise(True)
+            button = self._button(icon, tip)
             button.clicked.connect(slot)
             actions.addWidget(button)
+        actions.addWidget(_separator(self))
+        for widget in (self.curve_box, self.ring_box, self.snap_box):
+            actions.addWidget(widget)
         actions.addStretch(1)
         panel.addLayout(actions)
 
@@ -345,15 +355,7 @@ class PlayPositionWindow(QDialog):
         panel.addWidget(self.sources_label)
         panel.addStretch(1)
 
-        view_row = QHBoxLayout()
-        view_row.setSpacing(2)
-        for widget in (self.curve_box, self.ring_box, self.snap_box):
-            view_row.addWidget(widget)
-        panel.addLayout(view_row)
-        grid_row = QHBoxLayout()
-        grid_row.addWidget(QLabel("Grid", self))
-        grid_row.addWidget(self.grid_spin, 1)
-        panel.addLayout(grid_row)
+        panel.addWidget(self.grid_spin)
         side = QWidget(self)
         side.setFixedWidth(200)
         side.setLayout(panel)
@@ -363,13 +365,19 @@ class PlayPositionWindow(QDialog):
         controller.schedule_changed.connect(self._update_sources)
         self._update_sources(controller.schedule)
 
-    def _toggle(self, text: str, tip: str, checked: bool) -> QToolButton:
+    def _button(self, icon: str, tip: str) -> QToolButton:
         button = QToolButton(self)
-        button.setText(text)
+        button.setIcon(QIcon(icon))
+        button.setIconSize(QSize(14, 14))
+        button.setFixedSize(ROW_HEIGHT, ROW_HEIGHT)
         button.setToolTip(tip)
+        button.setAutoRaise(True)
+        return button
+
+    def _toggle(self, icon: str, tip: str, checked: bool) -> QToolButton:
+        button = self._button(icon, tip)
         button.setCheckable(True)
         button.setChecked(checked)
-        button.setAutoRaise(True)
         button.toggled.connect(self._repaint)
         return button
 
