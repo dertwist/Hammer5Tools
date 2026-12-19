@@ -7,9 +7,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QSpinBox, QToolButton, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
-from gui.editors.soundevent_editor.soundevent_player import play_soundevent
-from gui.other.cs2_netcon import CS2Netcon
-from gui.widgets import require_cs2
+from gui.editors.soundevent_editor.soundevent_player import play_soundevent, stop_soundevents
 
 ICONS = {
     "first": ":/valve_common/icons/tools/common/control_first.png",
@@ -141,7 +139,7 @@ class TransportBar(QWidget):
         cs2_play = tool_button(self, "play", "Play the saved, compiled event in CS2 (console)")
         cs2_play.clicked.connect(lambda: controller.event_name and play_soundevent(controller.event_name))
         cs2_stop = tool_button(self, "stop", "Stop all sound events in CS2")
-        cs2_stop.clicked.connect(lambda: require_cs2("stop sound events") and CS2Netcon.send("snd_sos_stop_all_soundevents"))
+        cs2_stop.clicked.connect(stop_soundevents)
         cs2_label = QLabel("CS2", self)
         cs2_label.setToolTip("In-game playback through the CS2 console")
         for widget in (cs2_label, cs2_play, cs2_stop):

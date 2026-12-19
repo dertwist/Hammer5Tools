@@ -41,3 +41,8 @@ def play_soundevent(event_name: str) -> bool:
     ok2 = CS2Netcon.send(f"snd_sos_start_soundevent {clean_name}")
     return ok1 and ok2
 
+
+def stop_soundevents() -> bool:
+    """Stop every sound event playing in CS2."""
+    return require_cs2("stop sound events") and CS2Netcon.send("snd_sos_stop_all_soundevents")
+

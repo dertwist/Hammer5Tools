@@ -80,14 +80,11 @@ def test_playing_a_soundevent_sends_once_cs2_is_up(cs2):
 
 
 def test_the_stop_button_is_guarded_too(cs2):
-    from gui.editors.soundevent_editor.soundevent_player import SoundEventPlayerWidget
+    from gui.editors.soundevent_editor.soundevent_player import stop_soundevents
 
-    widget = SoundEventPlayerWidget()
-    widget.set_event_resolver(lambda: "amb.test")
-    widget._on_stop_clicked()
+    assert not stop_soundevents()
     assert cs2.sent == []
     assert len(cs2.notices) == 1
-    widget.deleteLater()
 
 
 def test_a_short_notice_uses_a_plain_message_box(cs2):
