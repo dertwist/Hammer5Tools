@@ -64,3 +64,22 @@ def test_master_compressor_leaves_quiet_audio_and_pulls_loud_audio_below_full_sc
     out = compressor.process(loud)
     # After the attack settles, a +6 dBFS signal sits close to the -6 dBFS threshold.
     assert out[-1, 0] < 0.55 and out[-1, 0] > 0.45
+
+
+def test_pitched_voice_matches_direct_sinc_interpolation():
+    import numpy
+
+    from gui.editors.soundevent_editor.preview.mixer import SINC_TAPS, _sinc_weights
+
+    rate = 48000
+    tone = numpy.sin(2 * numpy.pi * 1000 * numpy.arange(rate) / rate).astype(numpy.float32)
+    stereo = numpy.stack([tone, -tone], axis=1)
+    pitch = 1.37
+    out = render([Voice(0.0, None, stereo, rate, 0.0, pitch, 1.0, 1.0, -1, -1)], 0.1, 4800)
+
+    position = (0.1 + numpy.arange(4800) / rate) * pitch * rate
+    index = numpy.floor(position).astype(numpy.int64)
+    weights = _sinc_weights(position - index, 0.97 / pitch)
+    expected = (weights * tone[index[:, None] + SINC_TAPS[None, :]]).sum(axis=1)
+    assert numpy.abs(out[:, 0] - expected).max() < 1e-3
+    assert numpy.abs(out[:, 1] + expected).max() < 1e-3

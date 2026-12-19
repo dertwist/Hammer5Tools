@@ -25,6 +25,21 @@ def _sinc_weights(fraction: numpy.ndarray, cutoff: float) -> numpy.ndarray:
     return (weights / weights.sum(axis=1, keepdims=True)).astype(numpy.float32)
 
 
+PHASES = 4096  # fractional positions per table; nearest phase is within 1/8192 sample (~-70 dB at 20 kHz)
+_tables: dict[int, numpy.ndarray] = {}
+
+
+def _polyphase(cutoff: float) -> numpy.ndarray:
+    """(PHASES + 1, taps) weights for evenly spaced fractions; cached per cutoff rounded to 1/1000."""
+    key = round(cutoff * 1000)
+    table = _tables.get(key)
+    if table is None:
+        if len(_tables) > 64:
+            _tables.clear()
+        table = _tables[key] = _sinc_weights(numpy.arange(PHASES + 1) / PHASES, key / 1000)
+    return table
+
+
 @dataclass(frozen=True)
 class Voice:
     """One scheduled instance ready to mix; times are timeline seconds."""
@@ -121,12 +136,27 @@ def render(voices: list[Voice], start: float, frames: int, rate: int = OUTPUT_RA
             # Pre-resampled to the output rate and unpitched: copy samples, rounding at most half a sample (~10 us).
             chunk = voice.samples[numpy.minimum(numpy.rint(position).astype(numpy.int64), total - 1)]
         else:
-            taps = index[:, None] + SINC_TAPS[None, :]
-            if looping:
-                taps = numpy.where(taps >= loop_end, taps - span, taps)
-            inside = (taps >= 0) & (taps < total)
-            weights = _sinc_weights(fraction, min(1.0, 1.0 / step) * 0.97) * inside
-            chunk = numpy.einsum("nt,ntc->nc", weights, voice.samples[numpy.clip(taps, 0, total - 1)])
+            weights = _polyphase(min(1.0, 1.0 / step) * 0.97)[numpy.rint(fraction * PHASES).astype(numpy.int64)]
+            # A contiguous stereo pair read as one complex64 gathers both channels in a single 1-D lookup.
+            frames_in = voice.samples
+            paired = frames_in.shape[1] == 2 and frames_in.flags.c_contiguous and frames_in.dtype == numpy.float32
+            if paired:
+                frames_in = frames_in.view(numpy.complex64)[:, 0]
+            chunk = numpy.zeros(len(index), dtype=numpy.complex64) if paired else numpy.zeros((len(index), frames_in.shape[1]), dtype=numpy.float32)
+            low, high = index[0] + SINC_TAPS[0], index[-1] + SINC_TAPS[-1]
+            wraps = looping and high >= loop_end
+            for tap, offset in enumerate(SINC_TAPS):
+                at = index + offset
+                if wraps:
+                    at = numpy.where(at >= loop_end, at - span, at)
+                if low < 0 or high >= total or wraps:
+                    w = weights[:, tap] * ((at >= 0) & (at < total))
+                    at = numpy.clip(at, 0, total - 1)
+                else:
+                    w = weights[:, tap]
+                chunk += w * frames_in[at] if paired else w[:, None] * frames_in[at]
+            if paired:
+                chunk = chunk.view(numpy.float32).reshape(-1, 2)
         if voice.time_curve is not None:
             chunk = chunk * numpy.interp(local[active], *voice.time_curve).astype(numpy.float32)[:, None]
         if chunk.shape[1] == 1:
