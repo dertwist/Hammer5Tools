@@ -2,7 +2,8 @@
 
 Development builds only (see ``app_core.setup_tabs``). The map is read and flattened on
 a worker thread; the 3D view then uploads it a little per frame. Clicking an object in
-the view selects its outliner row and the other way round.
+the view selects its outliner row and the other way round. Visibility Groups (Hammer's
+auto vis groups) and Selection Sets hide what they hold; clicking a set selects it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
 )
 
-from core.bridge.map_viewer import prepare_map_scene, release_map_scene
+from core.bridge.map_viewer import addon_of_map, prepare_map_scene, release_map_scene
 from gui.editors.hammer_viewer.viewport import HammerViewport
 from gui.settings.common import addon_content_dir, get_addon_name, get_cs2_path
 
@@ -37,6 +38,7 @@ log = logging.getLogger(__name__)
 
 _ID_ROLE = Qt.UserRole
 _NODE_ROLE = Qt.UserRole + 1
+_GROUP_ROLE = Qt.UserRole + 2
 
 
 class _PrepareWorker(QThread):
@@ -67,6 +69,7 @@ class HammerViewerMainWindow(QMainWindow):
         self._items: dict[str, QTreeWidgetItem] = {}
         self._syncing = False
         self._path: str | None = None
+        self._quick_hidden: list[str] = []
 
         cs2 = get_cs2_path()
         self._addon = get_addon_name() or ""
@@ -112,6 +115,10 @@ class HammerViewerMainWindow(QMainWindow):
         frame.setToolTip("Frame the selected objects (F); with nothing selected, the whole map")
         frame.clicked.connect(self.frame_selection)
         toolbar.addWidget(frame)
+        unhide = QPushButton("Unhide all")
+        unhide.setToolTip("Show the objects the map was saved with hidden (U)")
+        unhide.clicked.connect(self.unhide_all)
+        toolbar.addWidget(unhide)
 
     def _build_docks(self) -> None:
         self.outliner = QTreeWidget()
@@ -123,6 +130,29 @@ class HammerViewerMainWindow(QMainWindow):
         outliner_dock.setObjectName("hammer_viewer_outliner")
         outliner_dock.setWidget(self.outliner)
         self.addDockWidget(Qt.RightDockWidgetArea, outliner_dock)
+
+        self.visibility_groups = QTreeWidget()
+        self.visibility_groups.setHeaderLabels(["Group", "Num"])
+        self.visibility_groups.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.visibility_groups.header().setStretchLastSection(False)
+        self.visibility_groups.itemChanged.connect(lambda *_: self._apply_hidden())
+        groups_dock = QDockWidget("Visibility Groups", self)
+        groups_dock.setObjectName("hammer_viewer_visibility_groups")
+        groups_dock.setWidget(self.visibility_groups)
+        self.addDockWidget(Qt.RightDockWidgetArea, groups_dock)
+
+        self.selection_sets = QTreeWidget()
+        self.selection_sets.setHeaderLabels(["Vis", "Selection", "Num"])
+        self.selection_sets.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.selection_sets.header().setStretchLastSection(False)
+        self.selection_sets.itemChanged.connect(lambda *_: self._apply_hidden())
+        self.selection_sets.itemClicked.connect(self._on_selection_set_clicked)
+        sets_dock = QDockWidget("Selection Sets", self)
+        sets_dock.setObjectName("hammer_viewer_selection_sets")
+        sets_dock.setWidget(self.selection_sets)
+        self.addDockWidget(Qt.RightDockWidgetArea, sets_dock)
+        self.splitDockWidget(groups_dock, outliner_dock, Qt.Vertical)
+        self.splitDockWidget(groups_dock, sets_dock, Qt.Vertical)
 
         self.properties = QTableWidget(0, 2)
         self.properties.setHorizontalHeaderLabels(["Key", "Value"])
@@ -160,15 +190,18 @@ class HammerViewerMainWindow(QMainWindow):
         if self.viewport is None:
             release_map_scene(scene)
             return
+        # The map's own addon holds its compiled materials, sky and models, whatever addon the app has selected.
+        self.viewport.set_addon(addon_of_map(self._path) or self._addon)
         self._fill_outliner(scene.outline)
+        self._fill_groups(scene)
         self.viewport.show_scene(scene)
         self._bounds = scene.bounds
         for message in scene.diagnostics:
             log.warning("%s: %s", self._path, message)
         warnings = f", {len(scene.diagnostics)} warnings (see log)" if scene.diagnostics else ""
         self._status.setText(
-            f"{Path(self._path).name}: {scene.meshes} mesh parts, {scene.models} models, "
-            f"{scene.markers} markers{warnings}. Uploading…"
+            f"{Path(self._path).name}: {scene.meshes} mesh parts, {scene.entities} entities, "
+            f"{scene.models} SmartProp models, {scene.markers} markers{warnings}. Uploading…"
         )
         self._summary = self._status.text().removesuffix(" Uploading…")
 
@@ -247,6 +280,70 @@ class HammerViewerMainWindow(QMainWindow):
             self.properties.setItem(row, 0, QTableWidgetItem(key))
             self.properties.setItem(row, 1, QTableWidgetItem(str(value)))
 
+    # -- visibility groups and selection sets ---------------------------------
+
+    def _fill_groups(self, scene) -> None:
+        self._quick_hidden = list(scene.hidden)
+        for tree, groups in ((self.visibility_groups, scene.visibility_groups),
+                             (self.selection_sets, scene.selection_sets)):
+            tree.blockSignals(True)
+            try:
+                tree.clear()
+                for group in groups:
+                    tree.addTopLevelItem(self._make_group_item(group, sets=tree is self.selection_sets))
+                tree.expandAll()
+            finally:
+                tree.blockSignals(False)
+        self._apply_hidden()
+
+    def _make_group_item(self, group, *, sets: bool) -> QTreeWidgetItem:
+        columns = ["", group.name or "(unnamed)", str(group.count)] if sets else [group.name, str(group.count)]
+        item = QTreeWidgetItem(columns)
+        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+        item.setCheckState(0, Qt.Checked)
+        item.setData(0, _GROUP_ROLE, group.ids)
+        for child in group.children:
+            item.addChild(self._make_group_item(child, sets=sets))
+        return item
+
+    def _apply_hidden(self) -> None:
+        """Hides the quick-hidden objects and everything in an unchecked group or set."""
+        hidden = set(self._quick_hidden)
+        for tree in (self.visibility_groups, self.selection_sets):
+            iterator = QTreeWidgetItemIterator(tree)
+            while iterator.value() is not None:
+                item = iterator.value()
+                if item.checkState(0) != Qt.Checked:
+                    hidden.update(item.data(0, _GROUP_ROLE) or [])
+                iterator += 1
+        self.viewport.set_hidden(sorted(hidden))
+
+    def _on_selection_set_clicked(self, item: QTreeWidgetItem, column: int) -> None:
+        if column == 0:
+            return  # the eye column toggles visibility only
+        self.select_ids(item.data(0, _GROUP_ROLE) or [])
+
+    def select_ids(self, ids) -> None:
+        """Selects the outliner rows of ``ids`` and outlines them in the view."""
+        self._syncing = True
+        try:
+            self.outliner.clearSelection()
+            first = None
+            for node_id in ids:
+                item = self._items.get(node_id)
+                if item is not None:
+                    item.setSelected(True)
+                    first = first or item
+            if first is not None:
+                self.outliner.scrollToItem(first)
+        finally:
+            self._syncing = False
+        self._on_outliner_selection()
+
+    def unhide_all(self) -> None:
+        self._quick_hidden = []
+        self._apply_hidden()
+
     def frame_selection(self) -> None:
         points = []
         for item in self.outliner.selectedItems():
@@ -263,6 +360,8 @@ class HammerViewerMainWindow(QMainWindow):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_F and not event.modifiers():
             self.frame_selection()
+        elif event.key() == Qt.Key_U and not event.modifiers():
+            self.unhide_all()
         elif event.key() == Qt.Key_Escape:
             self.outliner.clearSelection()
         else:

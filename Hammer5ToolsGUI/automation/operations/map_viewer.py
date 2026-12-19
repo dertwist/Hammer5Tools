@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from core.bridge.map_viewer import MapViewer, prepare_map_scene, release_map_scene
+from core.bridge.map_viewer import MapViewer, addon_of_map, prepare_map_scene, release_map_scene
 
 # A Qt application has to outlive every GL object made in it, so the one created here stays for the process.
 _keep_alive: list = []
@@ -31,10 +31,21 @@ def map_outline(path: str, max_depth: int | None = None, include_properties: boo
         "meshParts": scene.meshes,
         "models": scene.models,
         "markers": scene.markers,
+        "entities": scene.entities,
+        "visibilityGroups": [_group_summary(group) for group in scene.visibility_groups],
+        "selectionSets": [_group_summary(group) for group in scene.selection_sets],
+        "hiddenCount": len(scene.hidden),
         "bounds": [list(scene.bounds[0]), list(scene.bounds[1])],
         "diagnostics": scene.diagnostics,
         "outline": outline,
     }
+
+
+def _group_summary(group) -> dict:
+    summary = {"name": group.name, "count": group.count}
+    if group.children:
+        summary["children"] = [_group_summary(child) for child in group.children]
+    return summary
 
 
 def _without_properties(node: dict) -> dict:
@@ -64,7 +75,8 @@ def render_map(
     from PySide6.QtGui import QGuiApplication, QOffscreenSurface, QOpenGLContext
     from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 
-    from gui.editors.hammer_viewer.viewport import FlyCamera, viewer_surface_format
+    from gui.editors.hammer_viewer.viewport import frame_source_box, source_eye_target, viewer_surface_format
+    from gui.editors.smartprop_editor.viewport_3d.camera import Camera
 
     if not cs2_path:
         raise ValueError("CS2 path is not configured; pass cs2_path")
@@ -85,13 +97,15 @@ def render_map(
         framebuffer_format.setAttachment(QOpenGLFramebufferObject.CombinedDepthStencil)
         framebuffer = QOpenGLFramebufferObject(width, height, framebuffer_format)
         scene = prepare_map_scene(path)
-        viewer = MapViewer(os.path.join(cs2_path, "game"), addon)
+        viewer = MapViewer(os.path.join(cs2_path, "game"), addon or addon_of_map(path))
         try:
-            camera = FlyCamera()
+            camera = Camera()
+            camera.aspect = width / max(1, height)
             if scene.bounds[0] != scene.bounds[1]:
-                camera.frame(*scene.bounds)
-            eye = list(eye) if eye else camera.position
-            target = list(target) if target else camera.target()
+                frame_source_box(camera, *scene.bounds)
+            framed_eye, framed_target = source_eye_target(camera)
+            eye = list(eye) if eye else framed_eye
+            target = list(target) if target else framed_target
             total = viewer.show(scene)
             messages: list[str] = []
             for _ in range(total + 2):

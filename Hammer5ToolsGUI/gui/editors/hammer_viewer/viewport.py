@@ -1,30 +1,32 @@
 """The 3D view of the Hammer viewer: VRF's renderer drawing into a QOpenGLWidget.
 
 The native viewer needs an OpenGL 4.6 core context, which this widget asks Qt for.
-The camera lives here, in map (Source, Z-up) space: hold the right mouse button (or
-toggle with Z) to look around and fly with WASD/QE, Shift to go faster; the middle
-button pans and the wheel moves forward. A left click picks.
+Navigation is the SmartProp editor's, with its camera and fly helpers: hold the right
+button to look and fly with WASD, E/Space up, Q/C down (Shift faster, Ctrl/Alt slower,
+the wheel sets the fly speed); the middle button orbits, Shift+middle pans, Ctrl+middle
+zooms, the wheel zooms; a left click picks.
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import time
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QSurfaceFormat
+import numpy as np
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from core.bridge.map_viewer import MapViewer
+from gui.editors.smartprop_editor.viewport_3d.camera import Camera
+from gui.editors.smartprop_editor.viewport_3d.render_area import (
+    fly_lock_cursor,
+    fly_look_delta,
+    fly_step,
+    fly_unlock_cursor,
+)
 
 log = logging.getLogger(__name__)
-
-_FLY_KEYS = {
-    Qt.Key_W: (1, 0, 0), Qt.Key_S: (-1, 0, 0),
-    Qt.Key_D: (0, 1, 0), Qt.Key_A: (0, -1, 0),
-    Qt.Key_E: (0, 0, 1), Qt.Key_Q: (0, 0, -1),
-}
 
 
 def viewer_surface_format() -> QSurfaceFormat:
@@ -37,42 +39,19 @@ def viewer_surface_format() -> QSurfaceFormat:
     return surface
 
 
-class FlyCamera:
-    """A Hammer-style perspective camera: a position and yaw/pitch in degrees, Z up."""
+def frame_source_box(camera: Camera, minimum, maximum) -> None:
+    """Fits the SmartProp camera (GL, Y up) to a box in map (Source, Z up) space."""
+    corners = np.array([[x, z, -y] for x in (minimum[0], maximum[0]) for y in (minimum[1], maximum[1])
+                        for z in (minimum[2], maximum[2])], dtype=np.float32)
+    camera.fit_to_bounds(corners.min(axis=0), corners.max(axis=0))
 
-    def __init__(self) -> None:
-        self.position = [0.0, -512.0, 256.0]
-        self.yaw = 90.0
-        self.pitch = -20.0
 
-    def forward(self) -> tuple[float, float, float]:
-        yaw, pitch = math.radians(self.yaw), math.radians(self.pitch)
-        return (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), math.sin(pitch))
+def source_eye_target(camera: Camera) -> tuple[list[float], list[float]]:
+    """The camera's eye and target in map (Source, Z up) space, for the renderer."""
+    def to_source(point):
+        return [float(point[0]), float(-point[2]), float(point[1])]
 
-    def right(self) -> tuple[float, float, float]:
-        yaw = math.radians(self.yaw)
-        return (math.sin(yaw), -math.cos(yaw), 0.0)
-
-    def target(self) -> list[float]:
-        return [p + f for p, f in zip(self.position, self.forward())]
-
-    def move(self, forward: float, right: float, up: float) -> None:
-        f, r = self.forward(), self.right()
-        for axis in range(3):
-            self.position[axis] += f[axis] * forward + r[axis] * right + (up if axis == 2 else 0.0)
-
-    def look(self, dx: float, dy: float) -> None:
-        self.yaw = (self.yaw - dx * 0.2) % 360.0
-        self.pitch = max(-89.0, min(89.0, self.pitch - dy * 0.2))
-
-    def frame(self, minimum, maximum) -> None:
-        """Looks at the box from the south-west, far enough to see all of it."""
-        center = [(a + b) / 2 for a, b in zip(minimum, maximum)]
-        radius = max(32.0, math.dist(minimum, maximum) / 2)
-        self.yaw, self.pitch = 45.0, -30.0
-        f = self.forward()
-        distance = radius / math.tan(math.radians(37.5))
-        self.position = [c - fa * distance for c, fa in zip(center, f)]
+    return to_source(camera.position), to_source(camera.target)
 
 
 class HammerViewport(QOpenGLWidget):
@@ -87,8 +66,8 @@ class HammerViewport(QOpenGLWidget):
         super().__init__(parent)
         self.setFormat(viewer_surface_format())
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setMouseTracking(False)
-        self.camera = FlyCamera()
+        self.camera = Camera()
+        self.fly_speed = 500.0
         self.shading = "lit"
         self.show_grid = True
         self.show_tools = False
@@ -98,14 +77,14 @@ class HammerViewport(QOpenGLWidget):
         self._viewer: MapViewer | None = None
         self._pending_scene = None
         self._pending_selection: list[str] | None = None
+        self._pending_hidden: list[str] | None = None
         self._pick: tuple[int, int] | None = None
         self._loading = False
-        self._keys: set[int] = set()
-        self._looking = False
-        self._look_toggled = False
-        self._last_mouse: QPoint | None = None
-        self._press_position: QPoint | None = None
-        self._panning = False
+        self._create_pending = False
+        self._pressed_keys: set[int] = set()
+        self._is_flying = False
+        self._action: str | None = None
+        self._last_mouse_pos = QPointF()
         self._last_tick = time.perf_counter()
         self._timer = QTimer(self)
         self._timer.setInterval(16)
@@ -116,7 +95,7 @@ class HammerViewport(QOpenGLWidget):
     def show_scene(self, scene) -> None:
         """Takes over a prepared scene and starts uploading it."""
         if scene.bounds[0] != scene.bounds[1]:
-            self.camera.frame(*scene.bounds)
+            frame_source_box(self.camera, *scene.bounds)
         self._pending_scene = scene
         self._loading = True
         self._wake()
@@ -125,13 +104,30 @@ class HammerViewport(QOpenGLWidget):
         self._pending_selection = [str(value) for value in ids]
         self.update()
 
+    def set_addon(self, addon: str) -> None:
+        """Mounts ``addon``'s compiled files for the next scene, recreating the native viewer when it changes."""
+        if addon == self._addon:
+            return
+        self.close_viewer()
+        self._addon = addon
+        self._create_pending = True
+        self._wake()
+
+    def set_hidden(self, ids) -> None:
+        self._pending_hidden = [str(value) for value in ids]
+        self.update()
+
     def frame_box(self, minimum, maximum) -> None:
-        self.camera.frame(minimum, maximum)
+        frame_source_box(self.camera, minimum, maximum)
         self.update()
 
     # -- GL ------------------------------------------------------------------
 
     def initializeGL(self) -> None:
+        self._create_viewer()
+
+    def _create_viewer(self) -> None:
+        self._create_pending = False
         context = self.context().format()
         if (context.majorVersion(), context.minorVersion()) < (4, 6):
             self.failed.emit(
@@ -145,23 +141,30 @@ class HammerViewport(QOpenGLWidget):
             self.failed.emit(str(error))
 
     def paintGL(self) -> None:
+        if self._create_pending:
+            self._create_viewer()
         if self._viewer is None:
             return
         try:
             if self._pending_scene is not None:
                 self._viewer.show(self._pending_scene)
                 self._pending_scene = None
+            if self._pending_hidden is not None:
+                self._viewer.hide(self._pending_hidden)
+                self._pending_hidden = None
             if self._pending_selection is not None:
                 self._viewer.select(self._pending_selection)
                 self._pending_selection = None
             ratio = self.devicePixelRatioF()
             started = time.perf_counter()
+            self.camera.aspect = self.width() / max(1, self.height())
+            eye, target = source_eye_target(self.camera)
             frame = self._viewer.render(
                 self.defaultFramebufferObject(),
                 round(self.width() * ratio),
                 round(self.height() * ratio),
-                self.camera.position,
-                self.camera.target(),
+                eye,
+                target,
                 shading=self.shading,
                 grid=self.show_grid,
                 grid_step=self.grid_step,
@@ -214,97 +217,86 @@ class HammerViewport(QOpenGLWidget):
 
     def _tick(self) -> None:
         now = time.perf_counter()
-        elapsed, self._last_tick = min(now - self._last_tick, 0.1), now
-        if self._looking:
-            speed = 1600.0 if Qt.Key_Shift in self._keys else 400.0
-            forward = right = up = 0.0
-            for key in self._keys:
-                if key in _FLY_KEYS:
-                    f, r, u = _FLY_KEYS[key]
-                    forward, right, up = forward + f, right + r, up + u
-            if forward or right or up:
-                self.camera.move(forward * speed * elapsed, right * speed * elapsed, up * speed * elapsed)
+        elapsed, self._last_tick = max(0.001, min(now - self._last_tick, 0.1)), now
+        if self._is_flying:
+            fly_step(self.camera, self._pressed_keys, self.fly_speed, elapsed)
         self.update()
 
-    def _set_looking(self, looking: bool) -> None:
-        if looking == self._looking:
-            return
-        self._looking = looking
-        if looking:
-            self.setCursor(Qt.BlankCursor)
-            self._last_mouse = QCursor.pos()
-            self.setMouseTracking(True)
-            self._wake()
-        else:
-            self.unsetCursor()
-            self.setMouseTracking(False)
+    def _stop_flying(self) -> None:
+        if self._is_flying:
+            self._is_flying = False
+            self._pressed_keys.clear()
+            fly_unlock_cursor(self)
 
     def mousePressEvent(self, event) -> None:
         self.setFocus()
+        self._last_mouse_pos = event.position()
         if event.button() == Qt.RightButton:
-            self._set_looking(True)
+            self._is_flying = True
+            self._pressed_keys.clear()
+            fly_lock_cursor(self)
+            self._wake()
+        elif event.button() == Qt.LeftButton:
+            ratio = self.devicePixelRatioF()
+            position = event.position()
+            self._pick = (round(position.x() * ratio), round(position.y() * ratio))
+            self._wake()
         elif event.button() == Qt.MiddleButton:
-            self._panning = True
-            self._last_mouse = QCursor.pos()
-        elif event.button() == Qt.LeftButton and not self._looking:
-            self._press_position = event.position().toPoint()
-
-    def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.RightButton and not self._look_toggled:
-            self._set_looking(False)
-        elif event.button() == Qt.MiddleButton:
-            self._panning = False
-        elif event.button() == Qt.LeftButton and self._press_position is not None:
-            position = event.position().toPoint()
-            if (position - self._press_position).manhattanLength() < 4:
-                ratio = self.devicePixelRatioF()
-                self._pick = (round(position.x() * ratio), round(position.y() * ratio))
-                self._wake()
-            self._press_position = None
+            if event.modifiers() & Qt.ControlModifier:
+                self._action = "zoom"
+            elif event.modifiers() & Qt.ShiftModifier:
+                self._action = "pan"
+            else:
+                self._action = "orbit"
 
     def mouseMoveEvent(self, event) -> None:
-        if not (self._looking or self._panning) or self._last_mouse is None:
+        if self._is_flying:
+            self.camera.look(*fly_look_delta(self, event))
+            self.update()
             return
-        current = QCursor.pos()
-        delta = current - self._last_mouse
-        if self._looking:
-            self.camera.look(delta.x(), delta.y())
-            # Keep the hidden cursor in the widget so looking never runs into a screen edge.
-            centre = self.mapToGlobal(self.rect().center())
-            QCursor.setPos(centre)
-            self._last_mouse = centre
-        else:
-            scale = 1.0 + 0.002 * abs(self.camera.position[2])
-            self.camera.move(0.0, -delta.x() * scale, delta.y() * scale)
-            self._last_mouse = current
+        position = event.position()
+        dx = position.x() - self._last_mouse_pos.x()
+        dy = position.y() - self._last_mouse_pos.y()
+        if self._action == "orbit":
+            self.camera.orbit(dx, dy)
+        elif self._action == "pan":
+            self.camera.pan(dx, dy)
+        elif self._action == "zoom":
+            self.camera.zoom(-(dx - dy))
+        self._last_mouse_pos = position
         self.update()
 
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.RightButton and self._is_flying:
+            self._stop_flying()
+            return
+        self._action = None
+
     def wheelEvent(self, event) -> None:
-        step = event.angleDelta().y() / 120.0
-        self.camera.move(step * (256.0 if event.modifiers() & Qt.ShiftModifier else 64.0), 0.0, 0.0)
+        if self._is_flying:
+            factor = 1.15 if event.angleDelta().y() > 0 else 1.0 / 1.15
+            self.fly_speed = max(10.0, min(20000.0, self.fly_speed * factor))
+            return
+        self.camera.zoom(event.angleDelta().y())
         self.update()
 
     def keyPressEvent(self, event) -> None:
-        if event.isAutoRepeat():
-            return
-        key = event.key()
-        if key == Qt.Key_Z and not event.modifiers():
-            self._look_toggled = not self._look_toggled
-            self._set_looking(self._look_toggled)
-            return
-        self._keys.add(key)
-        if key in _FLY_KEYS and self._looking:
-            self._wake()
+        if self._is_flying:
+            if not event.isAutoRepeat():
+                self._pressed_keys.add(event.key())
+            event.accept()
             return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event) -> None:
-        if not event.isAutoRepeat():
-            self._keys.discard(event.key())
+        if self._is_flying:
+            if not event.isAutoRepeat():
+                self._pressed_keys.discard(event.key())
+            event.accept()
+            return
         super().keyReleaseEvent(event)
 
     def focusOutEvent(self, event) -> None:
-        self._keys.clear()
-        self._look_toggled = False
-        self._set_looking(False)
+        self._stop_flying()
+        self._action = None
         super().focusOutEvent(event)

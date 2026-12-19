@@ -19,6 +19,21 @@ def _native(native_client=None):
 
 
 @dataclass
+class MapViewerGroup:
+    """A named set of map nodes: ``count`` objects, ``ids`` with everything inside them."""
+
+    name: str
+    count: int
+    ids: list[str]
+    children: list["MapViewerGroup"] = field(default_factory=list)
+
+    @classmethod
+    def from_json(cls, value: dict) -> "MapViewerGroup":
+        return cls(value["name"], int(value["count"]), list(value["ids"]),
+                   [cls.from_json(child) for child in value.get("children", [])])
+
+
+@dataclass
 class MapViewerScene:
     """A prepared map: a scene handle to show once, the outline tree, and what was read."""
 
@@ -29,6 +44,10 @@ class MapViewerScene:
     models: int
     markers: int
     diagnostics: list[str] = field(default_factory=list)
+    entities: int = 0
+    visibility_groups: list[MapViewerGroup] = field(default_factory=list)
+    selection_sets: list[MapViewerGroup] = field(default_factory=list)
+    hidden: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -39,6 +58,17 @@ class MapViewerFrame:
     total: int
     picks: list[str | None]
     messages: list[str] = field(default_factory=list)
+
+
+def addon_of_map(path: str) -> str:
+    """The addon a map under ``.../csgo_addons/<addon>/...`` belongs to, or "" for one outside any addon."""
+    parts = [part.lower() for part in str(path).replace("\\", "/").split("/")]
+    original = str(path).replace("\\", "/").split("/")
+    if "csgo_addons" in parts:
+        index = parts.index("csgo_addons")
+        if index + 1 < len(original):
+            return original[index + 1]
+    return ""
 
 
 def prepare_map_scene(path: str, native_client=None) -> MapViewerScene:
@@ -53,6 +83,10 @@ def prepare_map_scene(path: str, native_client=None) -> MapViewerScene:
         int(result["models"]),
         int(result["markers"]),
         list(result.get("diagnostics", [])),
+        int(result.get("entities", 0)),
+        [MapViewerGroup.from_json(group) for group in result.get("visibilityGroups", [])],
+        [MapViewerGroup.from_json(group) for group in result.get("selectionSets", [])],
+        list(result.get("hidden", [])),
     )
 
 
@@ -120,6 +154,10 @@ class MapViewer:
     def select(self, ids) -> None:
         """Outlines what the given node ids draw, replacing the previous selection."""
         self._call("h5t_viewer_select_json", {"ids": [str(value) for value in ids]})
+
+    def hide(self, ids) -> None:
+        """Hides what the given node ids draw, replacing the previous hidden set."""
+        self._call("h5t_viewer_hide_json", {"ids": [str(value) for value in ids]})
 
     def close(self) -> None:
         """Releases the viewer's GPU objects."""

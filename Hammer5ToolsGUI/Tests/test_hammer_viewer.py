@@ -1,7 +1,11 @@
 import math
 
+import pytest
+
 from automation.operations.map_viewer import _trim, _without_properties
-from gui.editors.hammer_viewer.viewport import FlyCamera
+from core.bridge.map_viewer import addon_of_map
+from gui.editors.hammer_viewer.viewport import frame_source_box, source_eye_target
+from gui.editors.smartprop_editor.viewport_3d.camera import Camera
 
 
 def _outline():
@@ -31,13 +35,15 @@ def test_without_properties_strips_every_level():
     assert "properties" not in stripped["children"][0]["children"][0]
 
 
-def test_camera_frames_a_box_looking_at_its_centre():
-    camera = FlyCamera()
-    camera.frame((0, 0, 0), (100, 100, 100))
+def test_camera_frames_a_source_box_looking_at_its_centre():
+    camera = Camera()
+    frame_source_box(camera, (0, 0, 0), (100, 200, 300))
 
-    target = camera.target()
-    direction = [t - p for t, p in zip(target, camera.position)]
-    to_centre = [50 - p for p in camera.position]
-    cosine = sum(a * b for a, b in zip(direction, to_centre)) / (math.hypot(*direction) * math.hypot(*to_centre))
-    assert cosine > 0.999
-    assert math.dist(camera.position, (50, 50, 50)) > 50 * math.sqrt(3)
+    eye, target = source_eye_target(camera)
+    assert target == pytest.approx([50, 100, 150], abs=1e-3)
+    assert math.dist(eye, target) > math.dist((0, 0, 0), (50, 100, 150))
+
+
+def test_addon_of_map_reads_the_addon_folder():
+    assert addon_of_map(r"E:\cs2\content\csgo_addons\de_lighthouse\maps\de_lighthouse.vmap") == "de_lighthouse"
+    assert addon_of_map("/cs2/content/csgo/maps/test.vmap") == ""
