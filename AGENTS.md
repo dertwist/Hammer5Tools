@@ -146,11 +146,8 @@ replacement with retained backups; batches have no rollback.
   diagnostics because shipped builds have no console.
 - Add a new editor by adding one `EditorSlot` to `MainWindow._editor_slots` and
   one build method. Do not add editor names to any other list.
-- The main menu bar (`gui/shell/menu_bar.py`) shows the active tab's menus. An
-  editor contributes actions through its own `QMenuBar`; the shell hides it and
-  shows its menus in the main bar, which also keeps their shortcuts alive.
 - On Windows the main window has no native caption: `gui/shell/title_bar.py`
-  puts the icon, menu and window buttons in the tab row's corners and answers
+  puts the icon and window buttons in the tab row's corners and answers
   WM_NCHITTEST. A widget added to that row is clickable; to make it drag the
   window, set its `titleBarDragArea` property.
 

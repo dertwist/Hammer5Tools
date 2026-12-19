@@ -1,4 +1,4 @@
-"""Compact title bar on Windows: app icon, main menu and editor tabs share the caption row.
+"""Compact title bar on Windows: app icon, editor tabs and window buttons share the caption row.
 
 The native caption is removed (WM_NCCALCSIZE) while the window keeps its native side and
 bottom frame, so resizing, snapping, the animations and the shadow stay native.
@@ -11,7 +11,7 @@ import ctypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QPoint, Qt
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QToolButton, QWidget
 
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
@@ -24,8 +24,8 @@ DRAG_PROPERTY = "titleBarDragArea"
 GLYPH_MINIMIZE, GLYPH_MAXIMIZE, GLYPH_RESTORE, GLYPH_CLOSE = "\ue921", "\ue922", "\ue923", "\ue8bb"
 
 
-def install_title_bar(window, menu_bar: QMenuBar) -> None:
-    """Put the icon and ``menu_bar`` left of the editor tabs and the window buttons right of them."""
+def install_title_bar(window) -> None:
+    """Put the icon left of the editor tabs and the window buttons right of them."""
     tabs = window.ui.MainWindowTools_tabs
 
     left = QWidget()
@@ -36,7 +36,6 @@ def install_title_bar(window, menu_bar: QMenuBar) -> None:
     icon.setProperty(DRAG_PROPERTY, True)
     icon.setPixmap(window.windowIcon().pixmap(16, 16))
     left_layout.addWidget(icon)
-    left_layout.addWidget(menu_bar)
     tabs.setCornerWidget(left, Qt.TopLeftCorner)
 
     right = QWidget()
