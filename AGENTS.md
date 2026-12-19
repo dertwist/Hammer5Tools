@@ -66,6 +66,14 @@ textures. Source2Houdini consumes these exports through its external Core depend
 The Core owns SmartProp evaluation results. The GUI only adapts those results
 for display.
 
+The Hammer map viewer renders in Core: `Rendering/MapViewer/` prepares a source
+VMAP without OpenGL (`MapViewerScene`) and draws it with VRF's renderer into a
+caller-owned OpenGL 4.6 context (`MapViewerRenderer`), exposed through the
+`h5t_viewer_*` exports in `ViewerApi.cs`. `gui/editors/hammer_viewer/` owns the
+viewport, camera and docks only. Its tab exists only when running from source
+(never in a frozen build). The automation tools `hammer5tools.map_viewer_outline`
+and `hammer5tools.map_viewer_render` call the same Core exports.
+
 VMAP DCC import keeps child transforms in authored map space and rebases
 prefab/instance references in Core. The additive import JSON options include
 `ignoreStaticOverlays`; missing nested SmartProp resources remain diagnostics
