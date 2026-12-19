@@ -142,6 +142,12 @@ class PreviewController(QObject):
         self._horizon = HORIZON_STEP
         self.refresh()
 
+    def audition(self, name: str) -> None:
+        """Plays any event by name from the start with the local simulation; it becomes the previewed event."""
+        self.set_event(name)
+        self.stop()
+        self.play()
+
     def invalidate(self) -> None:
         """The edited document changed; re-simulate after typing settles."""
         self._debounce.start()

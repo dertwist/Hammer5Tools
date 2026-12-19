@@ -25,7 +25,6 @@ from PySide6.QtWidgets import QInputDialog, QHBoxLayout, QPushButton, QLineEdit
 from gui.common import fast_deepcopy, kv3, editor_info, generate_unique_name, set_qdock_tab_style, Kv3ToJson, JsonToKv3
 from gui.editors.soundevent_editor.internal_explorer import InternalSoundFileExplorer
 from gui.editors.soundevent_editor.internal_soundevent_explorer import InternalSoundEventExplorer
-from gui.editors.soundevent_editor.soundevent_player import play_soundevent
 from gui.editors.soundevent_editor.audio_player import AudioPlayer
 from gui.widgets.common import exception_handler
 
@@ -256,9 +255,9 @@ class SoundEventEditorMainWindow(QMainWindow):
         self.internal_soundevents_explorer = InternalSoundEventExplorer()
         self.ui.internal_soundevents_tab.layout().addWidget(self.internal_soundevents_explorer)
 
-        # Single click → play in-game sound event
+        # Single click → play with the local simulation; only the transport's CS2 button talks to the game.
         self.internal_soundevents_explorer.play_soundevent.connect(
-            lambda name: play_soundevent(str(name))
+            lambda name: self.preview_controller.audition(str(name))
         )
 
         # Double click → show event properties in the Properties Window
