@@ -1,4 +1,4 @@
-"""Play-position window: drag the listener over a top (X/Y) and side (Z) view of the event's sources."""
+"""Play-position window: drag the listener over a top (X/Y) view of the event's sources; Z is a spin box."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def describe_source(node: dict, instance: dict | None) -> str:
 
 
 class _View(QWidget):
-    """Shared painting for the two views; subclasses map world <-> screen."""
+    """Icons, snapping and listener dragging; the subclass maps world <-> screen."""
 
     moved = Signal(object)
 
@@ -245,47 +245,6 @@ class TopView(_View):
         self.moved.emit((self._snap(x, event), self._snap(y, event), self._controller.listener[2]))
 
 
-class SideView(_View):
-    """Z only: drag vertically to change the listener height."""
-
-    def __init__(self, window: PlayPositionWindow) -> None:
-        super().__init__(window)
-        self.setFixedWidth(70)
-        self.setToolTip("Height (Z). Drag vertically.")
-
-    def _scale(self) -> float:
-        values = [abs(position[2]) for position in self._sources()] + [abs(self._controller.listener[2])]
-        return (self.height() / 2 - 30) / max(max(values) * 1.3, 256.0)
-
-    def _y(self, z: float) -> float:
-        return self.height() / 2 - z * self._scale()
-
-    def paintEvent(self, event) -> None:
-        active = theme.get_theme()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(active.surface_input))
-        painter.setPen(QPen(QColor(active.border), 1))
-        grid = float(self._window.grid_spin.value())
-        while grid * self._scale() < 16:
-            grid *= 4
-        z = -math.floor(self.height() / 2 / self._scale() / grid) * grid
-        while self._y(z) > 0:
-            painter.drawLine(QPointF(0, self._y(z)), QPointF(self.width(), self._y(z)))
-            z += grid
-        painter.setPen(QPen(AXIS_X, 2))
-        painter.drawLine(QPointF(0, self._y(0)), QPointF(self.width(), self._y(0)))
-        listener_z = self._controller.listener[2]
-        for position in self._sources():
-            self._icon(painter, self._source_icon, QPointF(self.width() * 0.72, self._y(position[2])), 16)
-        self._icon(painter, self._listener_icon, QPointF(self.width() * 0.35, self._y(listener_z)), 30)
-
-    def _drag_to(self, event) -> None:
-        z = (self.height() / 2 - event.position().y()) / self._scale()
-        x, y, _ = self._controller.listener
-        self.moved.emit((x, y, self._snap(z, event)))
-
-
 class PlayPositionWindow(QDialog):
     """Session-only listener position used for distance gain, panning and player-relative positions."""
 
@@ -310,11 +269,8 @@ class PlayPositionWindow(QDialog):
         self.grid_spin.valueChanged.connect(self._repaint)
 
         self.top_view = TopView(self)
-        self.side_view = SideView(self)
         body.addWidget(self.top_view, 1)
-        body.addWidget(self.side_view)
-        for view in (self.top_view, self.side_view):
-            view.moved.connect(controller.set_listener)
+        self.top_view.moved.connect(controller.set_listener)
 
         panel = QVBoxLayout()
         panel.setSpacing(3)
@@ -330,6 +286,8 @@ class PlayPositionWindow(QDialog):
             spin.setValue(controller.listener[index])
             spin.valueChanged.connect(self._on_spin)
             self._spins.append(spin)
+            if axis == "Z":
+                spin.setToolTip("Height only changes the distance (falloff), not the stereo pan")
             form.addRow(axis, spin)
         panel.addLayout(form)
 
@@ -383,7 +341,6 @@ class PlayPositionWindow(QDialog):
 
     def _repaint(self) -> None:
         self.top_view.update()
-        self.side_view.update()
 
     def _update_sources(self, schedule) -> None:
         self.setWindowTitle(f"Play position - {self.controller.event_name or 'no event'}")
