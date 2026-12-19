@@ -18,12 +18,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gui.editors.soundevent_editor.preview.controller import PreviewController
+from gui.common import default_commands
+from gui.editors.soundevent_editor.preview.controller import PreviewController, _session_paths
+from gui.editors.soundevent_editor.preview.radar import RadarLoader, selected_map_name
+from gui.settings.common import get_addon_name, get_settings_bool, get_settings_value, set_settings_bool
 from gui.editors.soundevent_editor.preview.transport import ROW_HEIGHT, _separator
 from gui.styles import theme
 
 LISTENER_ICON = ":/icons/icons/player_character.png"
 SOURCE_ICON = ":/icons/volume_up.png"
+RADAR_ICON = ":/icons/tools/assettypes/map_sm.png"
+RADAR_SETTING = ("SoundEventEditor", "preview_radar")
 AXIS_X = QColor("#e0443e")
 AXIS_Y = QColor("#3ecf5a")
 SNAP = 16.0
@@ -155,6 +160,10 @@ class TopView(_View):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(active.surface_input))
         self.to_screen(0, 0)
+        radar = self._window.radar
+        if radar is not None and self._window.radar_box.isChecked():
+            left, top, right, bottom = radar.world_rect()
+            painter.drawImage(QRectF(self.to_screen(left, top), self.to_screen(right, bottom)), radar.image)
         self._paint_grid(painter, active)
         listener = self._controller.listener
         here = self.to_screen(listener[0], listener[1])
@@ -260,6 +269,12 @@ class PlayPositionWindow(QDialog):
 
         self.curve_box = self._toggle(":/icons/radio_button_unchecked_24dp.svg", "Show distance falloff rings (full / silent)", True)
         self.ring_box = self._toggle(":/valve_common/icons/tools/hammer/randomize_choices.png", "Show random-position rings", True)
+        self.radar = None
+        self.radar_box = self._toggle(RADAR_ICON, "Looking for the map's radar...", get_settings_bool(*RADAR_SETTING, False))
+        self.radar_box.setEnabled(False)
+        self.radar_box.toggled.connect(lambda on: set_settings_bool(*RADAR_SETTING, on))
+        self._radar_loader = RadarLoader(self)
+        self._radar_loader.loaded.connect(self._on_radar)
         self.snap_box = self._toggle(":/valve_common/icons/tools/hammer/toggle_snap_grid.png", "Snap the listener to 16 u (or hold Shift)", False)
 
         self.top_view = TopView(self)
@@ -295,7 +310,7 @@ class PlayPositionWindow(QDialog):
             button.clicked.connect(slot)
             actions.addWidget(button)
         actions.addWidget(_separator(self))
-        for widget in (self.curve_box, self.ring_box, self.snap_box):
+        for widget in (self.curve_box, self.ring_box, self.radar_box, self.snap_box):
             actions.addWidget(widget)
         actions.addStretch(1)
         panel.addLayout(actions)
@@ -366,3 +381,13 @@ class PlayPositionWindow(QDialog):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.top_view.fit()
+        # The bottom bar's addon may have changed since the window was last open.
+        map_name = selected_map_name(get_addon_name(), get_settings_value("LAUNCH", "commands", default_commands))
+        paths = _session_paths()
+        self._radar_loader.request(map_name, paths["game_vpk"], paths["game_roots"], paths["content_root"])
+
+    def _on_radar(self, radar, reason: str) -> None:
+        self.radar = radar
+        self.radar_box.setEnabled(radar is not None)
+        self.radar_box.setToolTip(f"Show the {radar.map_name} radar under the grid" if radar else f"No radar: {reason}")
+        self.top_view.update()
