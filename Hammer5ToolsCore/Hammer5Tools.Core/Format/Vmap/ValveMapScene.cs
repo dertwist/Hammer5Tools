@@ -15,14 +15,16 @@ public sealed record ValveMapSceneMesh(
     ImmutableArray<float> Normals,
     ImmutableArray<float> TextureCoordinates,
     ImmutableArray<uint> Indices,
-    ImmutableArray<ValveMapSceneSubMesh> SubMeshes);
+    ImmutableArray<ValveMapSceneSubMesh> SubMeshes,
+    Guid Owner = default);
 
 /// <summary>A model placement (prop_static and every other entity carrying a <c>model</c> key).</summary>
 public sealed record ValveMapSceneProp(
     string Name,
     string ClassName,
     string Model,
-    ImmutableArray<float> Transform);
+    ImmutableArray<float> Transform,
+    Guid Owner = default);
 
 /// <summary>
 /// A <c>CMapSmartProp</c> placement: the referenced <c>.vsmart</c>, its world transform, and the
@@ -32,9 +34,14 @@ public sealed record ValveMapSceneSmartProp(
     string Name,
     string File,
     ImmutableArray<float> Transform,
-    IReadOnlyDictionary<string, object?> Variables);
+    IReadOnlyDictionary<string, object?> Variables,
+    Guid Owner = default);
 
 /// <summary>Vmap reading experiments: the renderable projection of an uncompiled VMAP.</summary>
+/// <remarks>
+/// <c>Owner</c> on every scene item is the DMX id of the root-map node that placed it: the item's
+/// own node, or the prefab or instance node it was expanded from. It is not part of the binary contract.
+/// </remarks>
 public sealed record ValveMapScene(
     string Path,
     ImmutableArray<ValveMapSceneMesh> Meshes,

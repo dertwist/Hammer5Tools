@@ -24,6 +24,7 @@ public sealed class ValveMapSceneReader
     /// <summary>Prefab files currently on the expansion stack, so a self-reference cannot recurse.</summary>
     private readonly HashSet<string> expanding = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Guid> ancestors = [];
+    private Guid owner;
 
     private const int MaximumPrefabDepth = 8;
 
@@ -31,9 +32,15 @@ public sealed class ValveMapSceneReader
     public ValveMapScene Read(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return Read(VmapDocument.LoadInMemory(path));
+    }
+
+    /// <summary>Flattens an already loaded <paramref name="document"/> into world-space scene items.</summary>
+    public ValveMapScene Read(VmapDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
 
         ancestors.Clear();
-        var document = VmapDocument.LoadInMemory(path);
         Visit(document.World, Matrix4x4.Identity, document.Path, 0);
         return new ValveMapScene(document.Path, [.. meshes], [.. props], [.. smartProps], [.. diagnostics]);
     }
@@ -44,6 +51,12 @@ public sealed class ValveMapSceneReader
         {
             diagnostics.Add($"Node cycle: {node.Name}");
             return;
+        }
+
+        var previousOwner = owner;
+        if (depth == 0)
+        {
+            owner = node.ID;
         }
 
         try
@@ -97,6 +110,7 @@ public sealed class ValveMapSceneReader
         }
         finally
         {
+            owner = previousOwner;
             ancestors.Remove(node.ID);
         }
     }
@@ -183,7 +197,8 @@ public sealed class ValveMapSceneReader
             node.Name ?? "",
             Scalar<string>(properties, "classname") ?? "",
             model,
-            Flatten(transform)));
+            Flatten(transform),
+            owner));
     }
 
     private void AddSmartProp(Element node, Matrix4x4 transform)
@@ -195,7 +210,7 @@ public sealed class ValveMapSceneReader
         }
 
         smartProps.Add(new ValveMapSceneSmartProp(
-            node.Name ?? "", file, Flatten(transform), ReadParameters(node)));
+            node.Name ?? "", file, Flatten(transform), ReadParameters(node), owner));
     }
 
     /// <summary>
@@ -333,7 +348,7 @@ public sealed class ValveMapSceneReader
 
         meshes.Add(new ValveMapSceneMesh(
             name, Flatten(vertices), Flatten(vertexNormals), Flatten(vertexTexcoords),
-            [.. indices], [.. subMeshes]));
+            [.. indices], [.. subMeshes], owner));
     }
 
     private static void FillMissingNormals(List<Vector3> vertices, List<Vector3> normals, int offset, int count)
