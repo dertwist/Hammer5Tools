@@ -110,6 +110,46 @@ def fly_look_delta(widget, event):
     return dx, dy
 
 
+def fly_step(camera, pressed_keys, fly_speed, dt):
+    """Moves ``camera`` one fly-mode step for the held WASD/EQ (Space/C) keys; True when it moved.
+
+    Shift goes 3x faster, Ctrl or Alt 0.25x. Shared by every viewport that flies the same way.
+    """
+    forward = right = up = 0.0
+    if Qt.Key_W in pressed_keys:
+        forward += 1.0
+    if Qt.Key_S in pressed_keys:
+        forward -= 1.0
+    if Qt.Key_D in pressed_keys:
+        right += 1.0
+    if Qt.Key_A in pressed_keys:
+        right -= 1.0
+    if Qt.Key_E in pressed_keys or Qt.Key_Space in pressed_keys:
+        up += 1.0
+    if Qt.Key_Q in pressed_keys or Qt.Key_C in pressed_keys:
+        up -= 1.0
+    if forward == 0.0 and right == 0.0 and up == 0.0:
+        return False
+
+    length = math.sqrt(forward * forward + right * right + up * up)
+    if length > 1.0:
+        forward /= length
+        right /= length
+        up /= length
+
+    modifiers = QApplication.keyboardModifiers()
+    if modifiers & Qt.ShiftModifier:
+        speed_multiplier = 3.0
+    elif modifiers & (Qt.ControlModifier | Qt.AltModifier):
+        speed_multiplier = 0.25
+    else:
+        speed_multiplier = 1.0
+
+    dist = fly_speed * speed_multiplier * dt
+    camera.move_fly(forward * dist, right * dist, up * dist)
+    return True
+
+
 #: {program id: {uniform name: location}}. glGetUniformLocation is a driver-side
 #: string lookup, and the draw loop asks for the same two dozen names on every
 #: submesh of every instance — tens of thousands of redundant lookups per frame on
@@ -2104,40 +2144,7 @@ class SmartProp3DRenderArea(QOpenGLWidget):
         dt = max(0.001, min(0.1, now - (self._fly_last_time or now)))
         self._fly_last_time = now
 
-        forward = 0.0
-        right = 0.0
-        up = 0.0
-
-        if Qt.Key_W in self._pressed_keys:
-            forward += 1.0
-        if Qt.Key_S in self._pressed_keys:
-            forward -= 1.0
-        if Qt.Key_D in self._pressed_keys:
-            right += 1.0
-        if Qt.Key_A in self._pressed_keys:
-            right -= 1.0
-        if Qt.Key_E in self._pressed_keys or Qt.Key_Space in self._pressed_keys:
-            up += 1.0
-        if Qt.Key_Q in self._pressed_keys or Qt.Key_C in self._pressed_keys:
-            up -= 1.0
-
-        if forward != 0.0 or right != 0.0 or up != 0.0:
-            length = math.sqrt(forward * forward + right * right + up * up)
-            if length > 1.0:
-                forward /= length
-                right /= length
-                up /= length
-
-            modifiers = QApplication.keyboardModifiers()
-            if modifiers & Qt.ShiftModifier:
-                speed_multiplier = 3.0
-            elif modifiers & (Qt.ControlModifier | Qt.AltModifier):
-                speed_multiplier = 0.25
-            else:
-                speed_multiplier = 1.0
-
-            dist = self.fly_speed * speed_multiplier * dt
-            self.camera.move_fly(forward * dist, right * dist, up * dist)
+        if fly_step(self.camera, self._pressed_keys, self.fly_speed, dt):
             self.update()
 
     # Gizmo axis availability
