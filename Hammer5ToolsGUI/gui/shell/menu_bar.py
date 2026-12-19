@@ -1,9 +1,8 @@
-"""The main window's menu bar: File and Editor.
+"""The main window's menu bar: a single Editor menu.
 
 The bar is fixed; only Editor follows the active tab. Editors keep building their
 own menu bars, which are hidden here; Editor borrows those menus instead of copying
-their actions, so every shortcut keeps exactly one owner. For the same reason the
-items here carry no shortcuts.
+their actions, so every shortcut keeps exactly one owner.
 
 Qt ignores the shortcuts of an action whose only widget is a hidden menu bar. The
 borrowed menus are what keep them working, through this visible bar, so Editor is
@@ -12,48 +11,22 @@ refilled whenever the active tab, document or focus changes, not only when opene
 
 from __future__ import annotations
 
-import os
-
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMenuBar, QWidget
-
-OPENERS = {
-    ".vsmart": "open_file_in_smartprop",
-    ".vsndevts": "open_file_in_soundevent",
-    ".vsnap": "open_file_in_vsnap",
-}
+from PySide6.QtWidgets import QApplication, QMenu, QMenuBar, QWidget
 
 
 def build_menu_bar(window) -> QMenuBar:
     """Create the menu bar for ``window`` (the MainWindow); the caller places it."""
     bar = QMenuBar(window)
 
-    file_menu = bar.addMenu("&File")
-    file_menu.addAction("Open...", lambda: open_file(window))
-    file_menu.addAction("Save all", lambda: save_all(window))
-    file_menu.addSeparator()
-    file_menu.addAction("Settings...", window.open_preferences_dialog)
-    file_menu.addSeparator()
-    file_menu.addAction("Exit", window.exit_application)
-
     editor_menu = bar.addMenu("E&ditor")
-    # Parented to the bar, not the menu: refilling the menu deletes the actions it owns.
-    undo = QAction("Undo", bar)
-    redo = QAction("Redo", bar)
-    separator = QAction(bar)
-    separator.setSeparator(True)
-    undo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.undo()))
-    redo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.redo()))
 
     def refresh_editor_menu(*_args) -> None:
         # Refilling while a menu is open would close the submenu under the cursor.
         if QApplication.activePopupWidget() is None:
-            history = (undo, redo, separator) if _undo_stack(window) is not None else ()
-            fill_editor_menu(editor_menu, current_page(window), history)
+            fill_editor_menu(editor_menu, current_page(window))
 
     editor_menu.aboutToShow.connect(refresh_editor_menu)
-    editor_menu.aboutToShow.connect(lambda: _refresh_undo(window, undo, redo))
     # Deferred: a tab's editor is built by an earlier currentChanged slot.
     window.ui.MainWindowTools_tabs.currentChanged.connect(lambda _index: QTimer.singleShot(0, refresh_editor_menu))
     QApplication.instance().focusChanged.connect(refresh_editor_menu)
@@ -66,22 +39,12 @@ def current_page(window) -> QWidget | None:
     return window.ui.MainWindowTools_tabs.currentWidget()
 
 
-def current_editor(window):
-    """The editor object of the active tab, or None when the tab has none built."""
-    page = current_page(window)
-    for slot in window._editor_slots():
-        if slot.page is page:
-            return getattr(window, slot.attr, None)
-    return None
-
-
-def fill_editor_menu(menu: QMenu, page: QWidget | None, leading=()) -> None:
+def fill_editor_menu(menu: QMenu, page: QWidget | None) -> None:
     """Hide the menu bars embedded in ``page`` and show the active one's menus as submenus.
 
     The active bar is the one whose owner (an editor, or one SmartProp document) is shown.
-    ``leading`` actions (Undo, Redo, a separator) go first.
     """
-    wanted = list(leading)
+    wanted = []
     for bar in tab_menu_bars(page):
         bar.hide()
         owner = bar.parentWidget()
@@ -108,49 +71,3 @@ def tab_menu_bars(page: QWidget | None) -> list[QMenuBar]:
     if page is None:
         return []
     return [bar for bar in page.findChildren(QMenuBar) if bar.window() is page.window()]
-
-
-def open_file(window) -> None:
-    patterns = " ".join(f"*{extension}" for extension in OPENERS)
-    path, _ = QFileDialog.getOpenFileName(window, "Open", "", f"Source documents ({patterns})")
-    if path:
-        open_path(window, path)
-
-
-def open_path(window, path: str) -> bool:
-    """Open ``path`` in the editor its extension belongs to; False for an unknown type."""
-    opener = OPENERS.get(os.path.splitext(path)[1].lower())
-    if opener is None:
-        return False
-    getattr(window, opener)(path)
-    return True
-
-
-def save_all(window) -> None:
-    for _editor, _file, save in window.collect_unsaved_files():
-        save()
-
-
-def _undo_stack(window):
-    editor = current_editor(window)
-    # SmartProp keeps one stack per open document; its window-level stack is unused.
-    get_document = getattr(editor, "get_current_document", None)
-    if get_document is not None:
-        editor = get_document()
-    return getattr(editor, "undo_stack", None)
-
-
-def _with_stack(window, action) -> None:
-    stack = _undo_stack(window)
-    if stack is not None:
-        action(stack)
-
-
-def _refresh_undo(window, undo, redo) -> None:
-    stack = _undo_stack(window)
-    undo.setEnabled(stack is not None and stack.canUndo())
-    redo.setEnabled(stack is not None and stack.canRedo())
-    undo_text = stack.undoText() if stack is not None else ""
-    redo_text = stack.redoText() if stack is not None else ""
-    undo.setText(f"Undo {undo_text}" if undo_text else "Undo")
-    redo.setText(f"Redo {redo_text}" if redo_text else "Redo")
