@@ -32,10 +32,11 @@ public sealed record SoundSchedule(
 /// </summary>
 /// <remarks>
 /// Field semantics follow ValveResourceFormat's csgo_mega player where it reads a field, and design/soundevent-preview/DESIGN.md
-/// section 2 elsewhere. Retrigger timing (first play held back one interval, next interval counted from the end of the
-/// previous play) is VRF's and still needs the in-game A/B check.
+/// section 2 elsewhere. A retriggered event plays copies of itself: the first one interval after the start (or after
+/// <c>delay</c> with <c>retrigger_first_uses_delay</c>), the next ones each a fresh interval after the previous start, so
+/// long sounds overlap; copies only start while the listener is inside <c>retrigger_radius</c>.
 /// </remarks>
-public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundFileInfo?> files)
+public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundFileInfo?> files, IReadOnlyDictionary<string, double>? mixVolumes = null)
 {
     private const int MaxDepth = 8;
     private readonly List<SoundNode> nodes = [];
@@ -92,37 +93,46 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
         var children = definition.Children;
         var childAncestors = new HashSet<string>(ancestors, StringComparer.OrdinalIgnoreCase) { name };
 
-        var delay = definition.Number("delay", 0);
-        var time = start + Math.Max(delay, 0);
+        var retrigger = definition.Bool("enable_retrigger") == true;
+        var firstUsesDelay = definition.Bool("retrigger_first_uses_delay") == true;
+        // Retriggered copies start without the event's delay unless the first wait uses it.
+        var delay = retrigger && !firstUsesDelay ? 0 : definition.Number("delay", 0);
+        var time = start + (retrigger ? 0 : Math.Max(delay, 0));
         if (delay > 0)
             markers.Add(new SoundMarker(id, "delay", start, time));
 
         var previousTrack = -1;
-        var retrigger = definition.Bool("enable_retrigger") == true;
         var count = (int)definition.Number("retrigger_count", -1);
         var intervalMin = definition.Number("retrigger_interval_min", 1);
         var intervalMax = definition.Number("retrigger_interval_max", 1);
         var startTime = definition.Bool("randomize_start_time") == true;
+        var radius = definition.Number("retrigger_radius", 1000);
+        var outOfRange = retrigger && position is { } source && Vector3.Distance(source, request.Listener) >= radius;
+        if (outOfRange)
+            diagnostics.Add($"'{name}' is farther than its retrigger radius ({radius:0} u); it starts no plays here.");
 
         for (var index = 0; ; index++)
         {
             var random = new SoundRandom(Hash(request.Seed, path, index));
             if (retrigger)
             {
-                // VRF holds the first play back by one interval, and counts each interval from the end of the previous play.
-                time += Lerp(intervalMin, intervalMax, random.NextDouble());
+                // Intervals run start to start; the floor keeps a zero interval from spawning endless copies at one time.
+                var wait = index == 0 && firstUsesDelay ? Math.Max(definition.Number("delay", 0), 0) : Lerp(intervalMin, intervalMax, random.NextDouble());
+                time += Math.Max(wait, 0.01);
             }
 
-            if (time >= request.To || (request.StopAt is { } stop && time >= stop) || instances.Count >= request.MaxInstances || (count > 0 && index >= count))
+            if (outOfRange || time >= request.To || (request.StopAt is { } stop && time >= stop) || instances.Count >= request.MaxInstances || (count > 0 && index >= count))
             {
-                if (retrigger && count <= 0 && instances.Count < request.MaxInstances && request.StopAt is null)
+                if (retrigger && !outOfRange && count <= 0 && instances.Count < request.MaxInstances && request.StopAt is null)
                     infinite = true;
                 break;
             }
 
             var volumeDraw = definition.Draw(random, "volume", 1, "volume_random_min", "volume_random_max");
             var pitchDraw = definition.Draw(random, "pitch", 1, "pitch_random_min", "pitch_random_max");
-            var volume = Math.Clamp(volumeDraw[0] + Lerp(volumeDraw[1], volumeDraw[2], volumeDraw[3]), 0, 1);
+            // The game does not cap an authored volume at 1; the mixgroup scales it like the game mix does.
+            var volume = Math.Max(volumeDraw[0] + Lerp(volumeDraw[1], volumeDraw[2], volumeDraw[3]), 0)
+                * (definition.Mixgroup is { } group && mixVolumes is not null && mixVolumes.TryGetValue(group, out var mix) ? mix : 1);
             var pitch = Math.Clamp(pitchDraw[0] + Lerp(pitchDraw[1], pitchDraw[2], pitchDraw[3]), 0.25, 4);
             var instancePosition = definition.InstancePosition(position, request.Listener, random);
 
@@ -166,9 +176,9 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
                 Node(children[child], id, time, definition.ChildPosition(instancePosition), $"{path}/{child}:{index}", $"{lane}/{child}", childAncestors);
             }
 
+            // A looping sound never ends, so further copies would only stack the same loop.
             if (!retrigger || end is null)
                 break;
-            time = end.Value;
         }
     }
 
@@ -333,6 +343,8 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
         public IReadOnlyList<string> Children { get; } =
             SoundEventValue.Bool(data.GetValueOrDefault("enable_child_events")) == true ? SoundEventValue.Strings(data.GetValueOrDefault("soundevent_01")) : [];
+
+        public string? Mixgroup => data.GetValueOrDefault("mixgroup") as string;
 
         public double FadeSeconds => fadeCurve?.MaxX ?? Number("volume_fade_out", 0);
 

@@ -25,6 +25,7 @@ public sealed class SoundEventPreviewTests
                 enable_retrigger = true
                 retrigger_interval_min = 1.0
                 retrigger_interval_max = 10.0
+                retrigger_radius = 3000.0
                 distance_volume_mapping_curve =
                 [
                     [ 97.14286, 1.0, -0.001763, -0.001763, 2.0, 3.0 ],
@@ -112,16 +113,67 @@ public sealed class SoundEventPreviewTests
     }
 
     [Test]
-    public async Task RetriggerWaitsOneIntervalAndCountsFromTheEndOfThePreviousPlay()
+    public async Task RetriggerWaitsOneIntervalAndCountsStartToStart()
     {
         var bank = new SoundEventBank();
         bank.AddJson(JsonDocument.Parse("""
             {"beep": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_interval_min": 2, "retrigger_interval_max": 2,
-                      "vsnd_files_track_01": "sounds/beep.vsnd"}}
+                      "delay": 5, "vsnd_files_track_01": "sounds/beep.vsnd"}}
             """).RootElement);
-        var starts = Schedule(bank, "beep", to: 8).Instances.Select(instance => instance.Start).ToArray();
+        var starts = Schedule(bank, "beep", to: 9, seconds: 3).Instances.Select(instance => instance.Start).ToArray();
 
-        await Assert.That(starts).IsEquivalentTo([2.0, 4.5, 7.0]);
+        await Assert.That(starts).IsEquivalentTo([2.0, 4.0, 6.0, 8.0]);
+    }
+
+    [Test]
+    public async Task RetriggerFirstWaitCanUseTheDelay()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"beep": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_first_uses_delay": true, "delay": 0.5,
+                      "retrigger_interval_min": 2, "retrigger_interval_max": 2, "retrigger_count": 3, "vsnd_files_track_01": "sounds/beep.vsnd"}}
+            """).RootElement);
+        var schedule = Schedule(bank, "beep", to: 20);
+
+        await Assert.That(schedule.Instances.Select(instance => instance.Start).ToArray()).IsEquivalentTo([0.5, 2.5, 4.5]);
+        await Assert.That(schedule.Infinite).IsFalse();
+    }
+
+    [Test]
+    public async Task RetriggerStartsNothingOutsideItsRadius()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"far": {"type": "csgo_mega", "enable_retrigger": true, "position": [2000, 0, 0], "vsnd_files_track_01": "sounds/far.vsnd"}}
+            """).RootElement);
+        var schedule = Schedule(bank, "far");
+
+        await Assert.That(schedule.Instances.Count).IsEqualTo(0);
+        await Assert.That(schedule.Infinite).IsFalse();
+        await Assert.That(schedule.Diagnostics.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MixgroupVolumeFollowsTheParentChainAndVolumeIsNotCapped()
+    {
+        var volumes = SoundMixer.ParseVolumes("""
+            <!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                MixGroups = [ { name = "All" parent = "" }, { name = "World" parent = "All" }, { name = "Birds" parent = "World" } ]
+                SoundMixers = { Default_Mix = [ { mixgroup = "All" vol = 0.5 }, { mixgroup = "World" vol = 0.4 } ] }
+            }
+            """);
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"loud": {"type": "csgo_mega", "volume": 2, "mixgroup": "Birds", "vsnd_files_track_01": "sounds/loud.vsnd"},
+             "plain": {"type": "csgo_mega", "volume": 2, "mixgroup": "Nowhere", "vsnd_files_track_01": "sounds/loud.vsnd"}}
+            """).RootElement);
+        SoundInstance Play(string name) => new SoundEventScheduler(bank, _ => new SoundFileInfo(1, null, null), volumes)
+            .Schedule(new SoundScheduleRequest(name, 1, 0, 10, Vector3.Zero)).Instances.Single();
+
+        await Assert.That(volumes["Birds"]).IsEqualTo(0.2).Within(1e-9);
+        await Assert.That(Play("loud").Volume).IsEqualTo(0.4).Within(1e-9);
+        await Assert.That(Play("plain").Volume).IsEqualTo(2.0);
     }
 
     [Test]

@@ -21,6 +21,7 @@ public sealed class SoundPreviewSession : IDisposable
     private readonly Dictionary<string, string> gameEventFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<string, Dictionary<string, object?>>> parsedGameFiles = new(StringComparer.OrdinalIgnoreCase);
     private long cachedBytes;
+    private Dictionary<string, double>? mixVolumes;
 
     /// <summary>Opens the sources named in a JSON request: <c>{gameVpk?, gameRoots?: [..], contentRoot?, gameEventsDir?}</c>.</summary>
     public SoundPreviewSession(string requestJson)
@@ -62,7 +63,7 @@ public sealed class SoundPreviewSession : IDisposable
             listener,
             root.TryGetProperty("stopAt", out var stop) && stop.ValueKind == JsonValueKind.Number ? stop.GetDouble() : null,
             root.TryGetProperty("maxInstances", out var max) ? max.GetInt32() : 5000);
-        var schedule = new SoundEventScheduler(bank, file => Decode(file)?.Info).Schedule(request);
+        var schedule = new SoundEventScheduler(bank, file => Decode(file)?.Info, MixVolumes()).Schedule(request);
         return SoundEventScheduler.ToJson(schedule);
     }
 
@@ -159,6 +160,29 @@ public sealed class SoundPreviewSession : IDisposable
             }
 
             return events.GetValueOrDefault(name);
+        }
+    }
+
+    private Dictionary<string, double> MixVolumes()
+    {
+        lock (gate)
+        {
+            if (mixVolumes is null)
+            {
+                try
+                {
+                    mixVolumes = index.TryReadBytes("scripts/soundmixers.txt") is { } bytes
+                        ? SoundMixer.ParseVolumes(System.Text.Encoding.UTF8.GetString(bytes))
+                        : [];
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // A mixer file the reader cannot parse plays every group at volume 1.
+                    mixVolumes = [];
+                }
+            }
+
+            return mixVolumes;
         }
     }
 
