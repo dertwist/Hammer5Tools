@@ -1,7 +1,7 @@
 """Static checks for .vsmart documents.
 
-Each check here replaces a rule that would otherwise have to be carried in an
-agent's context for every SmartProp it touches. The document is checked once,
+Each check here replaces a rule the caller would otherwise have to know for
+every SmartProp it touches. The document is checked once,
 and only the problems it actually has are reported.
 """
 

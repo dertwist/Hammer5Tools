@@ -12,7 +12,6 @@ from typing import Any
 from core.bridge import CoreBridge
 from core.version import APP_VERSION
 
-from automation.guides.loader import TOPICS, guide
 from automation.formats.shaping import paginate
 from automation.formats.fgd_io import entity_info
 from automation.formats.vmap_io import read_vmap, read_vmap_scene
@@ -108,10 +107,6 @@ def _optional_list(arguments: Mapping[str, Any], name: str) -> list[Any] | None:
 
 
 # Existing tools handlers
-
-def _guide(_bridge: CoreBridge, arguments: Mapping[str, Any]) -> JsonObject:
-    return guide(_optional_string(arguments, "topic"))
-
 
 def _core_status(bridge: CoreBridge, _arguments: Mapping[str, Any]) -> JsonObject:
     return asdict(bridge.probe())
@@ -526,14 +521,6 @@ def _texture_operation(bridge: CoreBridge, arguments: Mapping[str, Any], operati
 
 
 TOOLS: tuple[AutomationTool, ...] = (
-    AutomationTool(
-        "hammer5tools.guide",
-        "Read a Source 2 authoring topic before doing the work: " + ", ".join(TOPICS) +
-        ". Call with no topic for one-line summaries of each.",
-        _object_schema({"topic": {"type": "string", "enum": sorted(TOPICS), "description": "Topic name; omit to list."}}),
-        _guide,
-        read_only=True,
-    ),
     AutomationTool(
         "hammer5tools.core_status",
         "Check whether the versioned Hammer5Tools NativeAOT Core can be loaded.",
@@ -1256,7 +1243,7 @@ def capabilities(bridge: CoreBridge | None = None) -> JsonObject:
         "version": APP_VERSION,
         "core": asdict(active_bridge.probe()),
         "tools": [tool.name for tool in TOOLS],
-        "transport": ["cli", "mcp-stdio"],
+        "transport": ["cli"],
         "write_tools": has_write_tools,
     }
 

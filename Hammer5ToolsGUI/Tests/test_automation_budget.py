@@ -1,7 +1,7 @@
 """Response-size budgets for the automation read tools.
 
 Every read tool used to return the parsed document twice: once as extracted
-fields and once as `raw`. An agent reading a large SmartProp through MCP paid
+fields and once as `raw`. A caller reading a large SmartProp through the CLI paid
 for the whole asset twice in a single call, so these ceilings exist to keep a
 future change from silently re-inflating a response.
 """
@@ -161,40 +161,3 @@ def test_vdata_summary_lists_names_without_bodies(tmp_path):
     assert payload["entry_count"] == 200
     assert "entry_7" in payload["entry_names"]
     assert "entries" not in payload
-
-
-def test_every_guide_topic_loads_and_stays_readable():
-    from automation.guides.loader import TOPICS, guide
-
-    index = guide()
-    assert {entry["topic"] for entry in index["topics"]} == set(TOPICS)
-
-    for topic in TOPICS:
-        content = guide(topic)["content"]
-        assert content, f"{topic} is empty"
-        assert len(content) // 4 <= 2_000, f"{topic} is too long to fetch casually"
-
-
-def test_unknown_guide_topic_lists_the_real_ones():
-    from automation.guides.loader import guide
-
-    with pytest.raises(ValueError, match="vsmart-expressions"):
-        guide("how-do-i-source-2")
-
-
-def test_every_tool_is_documented_in_a_guide_or_skill():
-    from pathlib import Path
-    from automation.guides.loader import TOPICS, guide
-    from automation.tools import TOOLS
-
-    repo_root = Path(__file__).resolve().parents[2]
-    skill_text = (repo_root / "SKILL.md").read_text(encoding="utf-8")
-    automation_text = (repo_root / "AUTOMATION.md").read_text(encoding="utf-8")
-    corpus = skill_text + automation_text + "".join(guide(topic)["content"] for topic in TOPICS)
-    # A tool nobody documents is one an agent has to discover by trial.
-    undocumented = sorted(
-        tool.name for tool in TOOLS
-        if tool.name not in corpus and tool.name.removeprefix("hammer5tools.") not in corpus
-    )
-
-    assert not undocumented, f"undocumented tools: {', '.join(undocumented)}"

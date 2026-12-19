@@ -11,7 +11,7 @@ internal static class ModelInspection
 
     internal static JsonObject Inspect(JsonElement request)
     {
-        // VRF writes mount diagnostics to Console.Out; stdout belongs to MCP JSON-RPC.
+        // VRF writes mount diagnostics to Console.Out; stdout belongs to CLI JSON output.
         lock (ConsoleSync)
         {
             var output = Console.Out;

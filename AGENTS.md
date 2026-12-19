@@ -27,7 +27,7 @@ before moving behavior that has no coverage.
 - `Hammer5ToolsGUI/gui/`: PySide6 views, input, presentation state, and OpenGL
   drawing only.
 - `Hammer5ToolsGUI/core/`: the pure-Python NativeAOT `ctypes` bridge.
-- `Hammer5ToolsGUI/automation/`: MCP/CLI transport, schemas, request-time settings,
+- `Hammer5ToolsGUI/automation/`: CLI transport, schemas, request-time settings,
   and response shaping. Compilation, source-asset mutation, map authoring,
   model bounds, and texture-channel preparation run in Core through CoreBridge.
 - `Hammer5ToolsGUI/keyvalues3/`: the standalone KV3 library.

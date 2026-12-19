@@ -273,7 +273,7 @@ def read_vmap_scene(
                                "smartprops", limit=limit, offset=offset))
         return result
     if include == "meshes":
-        # Vertex and index arrays stay out: they are megabytes and an agent
+        # Vertex and index arrays stay out: they are megabytes and a caller
         # cannot act on them. Materials are the part that identifies a mesh.
         result.update(paginate(
             [

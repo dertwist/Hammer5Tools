@@ -74,13 +74,6 @@ The app is modular. Each editor lives in its own folder under `Hammer5ToolsGUI/g
 ### Distribution & Updates
 The project utilizes **Velopack** for delta-based updates. The GitHub Actions pipeline handles packaging automatically whenever a new tag (e.g., `v5.0.0`) is pushed to the repository.
 
-### CLI and agent automation
-
-`Hammer5ToolsGUI.exe` also hosts a headless CLI mode (`Hammer5ToolsGUI.exe cli ...`)
-and ships `Hammer5Tools.Core.dll` for direct NativeAOT C ABI calls from Python.
-See [SKILL.md](SKILL.md) and [AUTOMATION.md](AUTOMATION.md) for CLI commands,
-direct DLL usage, and Source 2 format guides.
-
 </details>
 
 ### Third-Party Libraries & Dependencies

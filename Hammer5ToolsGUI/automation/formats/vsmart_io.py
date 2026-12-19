@@ -48,7 +48,7 @@ def read_vsmart(
     detail: str = "summary",
     select: str | None = None,
 ) -> dict[str, Any]:
-    """Read a .vsmart SmartProp shaped for an agent rather than for a disk round trip."""
+    """Read a .vsmart SmartProp shaped for a CLI caller rather than for a disk round trip."""
     full = read_vsmart_full(path)
     payload = {key: value for key, value in full.items() if key != "raw"}
     return shape_response(
@@ -247,7 +247,7 @@ def evaluate_vsmart(
 
     evaluation = bridge.evaluate_smartprop(root, maximum_depth=max_depth, maximum_models=max_models)
 
-    # Diagnostics and counts are what an agent reasons about. Ten thousand 4x4
+    # Diagnostics and counts are what a caller reasons about. Ten thousand 4x4
     # transforms are not, so they are only returned when asked for.
     result: dict[str, Any] = {
         "path": path.replace("\\", "/"),

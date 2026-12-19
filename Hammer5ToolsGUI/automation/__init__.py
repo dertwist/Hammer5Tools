@@ -1,1 +1,1 @@
-"""Headless CLI and MCP entry points for Hammer5Tools."""
+"""Headless CLI entry points for Hammer5Tools."""

@@ -1,6 +1,6 @@
 """Response shaping shared by the automation read tools.
 
-An agent asking "what parameters does this SmartProp expose" should not be sent
+A caller asking "what parameters does this SmartProp expose" should not be sent
 the whole document to find out. Every reader returns a summary by default, can
 return the full extracted view on request, and can return a single addressed
 node through `select`.
@@ -118,7 +118,7 @@ def expand_class(name: str, kind: str) -> str:
 def outline_children(children: Any, depth: int = 2) -> list[dict[str, Any]]:
     """Describe a SmartProp element tree to a bounded depth.
 
-    The shape of the tree is what an agent needs to decide where to patch; the
+    The shape of the tree is what a caller needs to decide where to patch; the
     contents of every leaf are what makes the document large.
     """
     if not isinstance(children, list):
