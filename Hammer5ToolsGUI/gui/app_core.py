@@ -378,6 +378,18 @@ class MainWindow(QMainWindow):
                 QIcon(":/valve_common/icons/tools/modeldoc_editor/outliner_icon_vsnap_file.png"), "VSnap Editor",
             )
 
+        # Hammer viewer: only when running from source, never in a frozen build (dev or stable channel).
+        self.hammerviewer_tab = None
+        if not getattr(sys, 'frozen', False):
+            self.hammerviewer_tab = QWidget()
+            self.hammerviewer_tab.setObjectName("hammerviewer_tab")
+            hammer_layout = QVBoxLayout(self.hammerviewer_tab)
+            hammer_layout.setContentsMargins(0, 0, 0, 0)
+            insert_tab_after(
+                self.ui.MainWindowTools_tabs, self.vsnapeditor_tab or self.detailpropeditor_tab, self.hammerviewer_tab,
+                QIcon(":/icons/icons/hammer_icon.png"), "Hammer",
+            )
+
         # Vmap reading experiments: disabled from dev and stable releases (experimental project).
 
         # Programmatically create Audio Editor tab (addon-independent, created once)
@@ -436,6 +448,15 @@ class MainWindow(QMainWindow):
         from gui.editors.vsnap_editor.main import VSnapEditorMainWindow
         self.VSnapEditorMainWindow = VSnapEditorMainWindow(parent=self.vsnapeditor_tab)
         self.vsnapeditor_tab.layout().addWidget(self.VSnapEditorMainWindow)
+
+    def _build_hammerviewer(self):
+        if getattr(self, 'HammerViewerMainWindow', None) is not None:
+            return
+        if getattr(self, 'hammerviewer_tab', None) is None:
+            return
+        from gui.editors.hammer_viewer.main import HammerViewerMainWindow
+        self.HammerViewerMainWindow = HammerViewerMainWindow(parent=self.hammerviewer_tab)
+        self.hammerviewer_tab.layout().addWidget(self.HammerViewerMainWindow)
 
     def _build_vmapview(self):
         # Vmap reading experiments: experimental project, disabled in dev and stable releases.
@@ -586,6 +607,9 @@ class MainWindow(QMainWindow):
             # Hidden in stable releases: the page is None then, so the slot is skipped everywhere.
             EditorSlot('VSnapEditorMainWindow', "VSnap Editor",
                        getattr(self, 'vsnapeditor_tab', None), self._build_vsnap),
+            # Running from source only: the page is None in every frozen build, so the slot is skipped.
+            EditorSlot('HammerViewerMainWindow', "Hammer Viewer",
+                       getattr(self, 'hammerviewer_tab', None), self._build_hammerviewer, requires_cs2=True),
             # Vmap reading experiments: disabled in dev and stable releases (experimental project).
             # The slot's page is None when the tab is not created, so it is skipped everywhere.
             EditorSlot('VmapViewMainWindow', "Vmap View",
