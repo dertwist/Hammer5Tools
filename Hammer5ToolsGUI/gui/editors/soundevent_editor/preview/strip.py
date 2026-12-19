@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from gui.editors.soundevent_editor.preview.controller import PreviewController
-from gui.editors.soundevent_editor.preview.timeline import TimelineView
+from gui.editors.soundevent_editor.preview.meter import OutputMeter
+from gui.editors.soundevent_editor.preview.timeline import MINIMAP_HEIGHT, RULER_HEIGHT, TimelineView
 from gui.editors.soundevent_editor.preview.transport import TransportBar
 
 
@@ -40,4 +41,10 @@ class PreviewPanel(QWidget):
         self.transport.zoom_requested.connect(self.timeline.zoom)
         self.transport.fit_requested.connect(self.timeline.fit)
         self.transport.follow_toggled.connect(self.timeline.set_follow)
-        layout.addWidget(self.timeline, 1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(1)
+        body.addWidget(self.timeline, 1)
+        self.meter = OutputMeter(controller, RULER_HEIGHT, MINIMAP_HEIGHT, self)
+        body.addWidget(self.meter)
+        layout.addLayout(body, 1)

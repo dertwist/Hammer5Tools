@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections import deque
 from dataclasses import dataclass, replace
 
 import numpy
@@ -217,9 +218,11 @@ class MasterCompressor:
         self._attack = math.exp(-step / self.ATTACK)
         self._release = math.exp(-step / self.RELEASE)
         self._reduction_db = 0.0
+        self.last_reduction_db = 0.0  # deepest gain reduction (<= 0 dB) in the last processed buffer
 
     def reset(self) -> None:
         self._reduction_db = 0.0
+        self.last_reduction_db = 0.0
 
     def _target(self, level_db: float) -> float:
         over = level_db - self.THRESHOLD_DB
@@ -248,6 +251,7 @@ class MasterCompressor:
             state = target + coefficient * (state - target)
             gains_db[index + 1] = state
         self._reduction_db = state
+        self.last_reduction_db = float(gains_db.min())
         if not gains_db.any():
             return mixed
         # Each block ramps from the previous block's gain to its own.
@@ -281,6 +285,8 @@ class MixerDevice(QIODevice):
         self._fade_left: int | None = None  # frames of stop fade remaining; None while playing
         self._previous: list[Voice] = []
         self._ahead = bytearray()  # mixed but not yet pulled by the sink
+        # (start, end, peak left, peak right, gain reduction dB) per mixed block, read by the level meter.
+        self._levels: deque[tuple[float, float, float, float, float]] = deque(maxlen=512)
         self._epoch = 0  # bumped whenever mixed-ahead audio becomes stale
         self._running = True
         self._worker = threading.Thread(target=self._work, name="sound-preview-mixer", daemon=True)
@@ -300,6 +306,7 @@ class MixerDevice(QIODevice):
             self._previous = []
             self._fade_left = None
             self._ahead.clear()
+            self._levels.clear()
             self._epoch += 1
             self._wake.notify()
 
@@ -323,14 +330,27 @@ class MixerDevice(QIODevice):
         if self._fade_left is not None:
             self._fade_left = min(self._fade_left + frames, round(VOICE_FADE_OUT * self.rate))
         self._ahead.clear()
+        while self._levels and self._levels[-1][0] >= self._time:
+            self._levels.pop()
         self._epoch += 1
         self._wake.notify()
+
+    def levels(self, start: float, end: float) -> tuple[float, float, float]:
+        """Peak left, peak right (linear, before the final clip) and deepest gain reduction (dB) mixed in [start, end)."""
+        left = right = reduction = 0.0
+        with self._lock:
+            for block_start, block_end, peak_left, peak_right, block_reduction in self._levels:
+                if block_end > start and block_start < end:
+                    left, right = max(left, peak_left), max(right, peak_right)
+                    reduction = min(reduction, block_reduction)
+        return left, right, reduction
 
     def _mix(self, frames: int, keep_ahead: bool) -> bytes | None:
         """Mixes the next ``frames``; caller holds ``_render_lock``. Returns None if a change made the block stale."""
         with self._lock:
             voices, start, applied, fade_left = self._voices, self._time, self._applied, self._fade_left
             previous, epoch = self._previous, self._epoch
+        level = (0.0, 0.0, 0.0)
         if fade_left == 0:
             data = bytes(frames * BYTES_PER_FRAME)
             next_applied, next_fade = applied, 0
@@ -343,6 +363,8 @@ class MixerDevice(QIODevice):
                 total = VOICE_FADE_OUT * self.rate
                 mixed *= numpy.clip((fade_left - numpy.arange(frames, dtype=numpy.float32)) / total, 0, 1)[:, None]
             mixed = self._compressor.process(mixed)
+            peaks = numpy.abs(mixed).max(axis=0) if frames else (0.0, 0.0)
+            level = (float(peaks[0]), float(peaks[1]), self._compressor.last_reduction_db)
             data = (numpy.clip(mixed, -1, 1) * 32767).astype("<i2").tobytes()
             next_applied = {voice_key(voice): (voice.gain_left, voice.gain_right) for voice in voices}
             next_fade = None if fade_left is None else max(fade_left - frames, 0)
@@ -351,6 +373,7 @@ class MixerDevice(QIODevice):
                 return None
             self._time = start + frames / self.rate
             self._applied, self._previous, self._fade_left = next_applied, voices, next_fade
+            self._levels.append((start, self._time, *level))
             if keep_ahead:
                 self._ahead += data
         return data
@@ -386,7 +409,8 @@ class MixerDevice(QIODevice):
             with self._render_lock:
                 out += self._take(wanted - len(out))
                 while len(out) < wanted:
-                    block = self._mix((wanted - len(out)) // BYTES_PER_FRAME, keep_ahead=False)
+                    # Block-sized steps keep the level meter's time resolution.
+                    block = self._mix(min((wanted - len(out)) // BYTES_PER_FRAME, self.BLOCK), keep_ahead=False)
                     if block is not None:
                         out += block
         return out

@@ -457,6 +457,10 @@ class PreviewController(QObject):
             self._fading = False
             self._sink.stop()
 
+    def output_levels(self, start: float, end: float) -> tuple[float, float, float]:
+        """Peak left/right and compressor gain reduction of the output heard between two timeline times."""
+        return self._device.levels(start, end)
+
     def _current_position(self) -> float:
         return self._play_origin + (self._sink.processedUSecs() / 1e6 if self._sink else 0.0)
 
