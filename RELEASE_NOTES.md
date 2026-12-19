@@ -11,7 +11,3 @@
 
 ### MapBuilder
 * Fixed compiler crash exit code overflow
-
-### CLI & Automation
-* Removed the MCP server in favor of CLI.
-* Added `SKILL.md` and `AUTOMATION.md` with CLI, Core DLL, and Source 2 format docs

@@ -11,8 +11,7 @@ Optional C++ launcher -> Python/PySide6 GUI -> Hammer5Tools Core (.NET) -> exter
 Before changing code:
 
 1. Read [STYLESHEET.md](STYLESHEET.md) for UI work.
-2. Use `codebase-memory-mcp` (`search_graph`, `get_architecture`, and
-   `trace_path`) to find existing code and call chains.
+2. Search for existing code and its call chains before writing new code.
 3. Reuse or extend existing code when practical.
 4. Check existing dependencies before adding a library. Avoid a large library
    for a small task.
@@ -27,7 +26,7 @@ before moving behavior that has no coverage.
 - `Hammer5ToolsGUI/gui/`: PySide6 views, input, presentation state, and OpenGL
   drawing only.
 - `Hammer5ToolsGUI/core/`: the pure-Python NativeAOT `ctypes` bridge.
-- `Hammer5ToolsGUI/automation/`: CLI transport, schemas, request-time settings,
+- `Hammer5ToolsGUI/automation/`: headless automation, schemas, request-time settings,
   and response shaping. Compilation, source-asset mutation, map authoring,
   model bounds, and texture-channel preparation run in Core through CoreBridge.
 - `Hammer5ToolsGUI/keyvalues3/`: the standalone KV3 library.
