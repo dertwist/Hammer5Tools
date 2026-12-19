@@ -279,8 +279,9 @@ public sealed class ValveMapSceneReader
         var texcoords = StreamData(meshData, "faceVertexData", "texcoord") as Vector2Array;
         var normals = StreamData(meshData, "faceVertexData", "normal") as Vector3Array;
         var tangents = StreamData(meshData, "faceVertexData", "tangent") as Vector4Array;
-        var paintBlend = StreamData(meshData, "vertexData", "VertexPaintBlendParams") as Vector4Array;
-        var paintTint = StreamData(meshData, "vertexData", "VertexPaintTintColor") as Vector4Array;
+        // Hammer keeps vertex paint per face corner, named only by its semantic, in 0-1.
+        var paintBlend = StreamData(meshData, "faceVertexData", "VertexPaintBlendParams") as Vector4Array;
+        var paintTint = StreamData(meshData, "faceVertexData", "VertexPaintTintColor") as Vector4Array;
         var faceDataIndices = Value(meshData, "faceDataIndices") as IntArray;
         var materialIndices = StreamData(meshData, "faceData", "materialindex") as IntArray;
         var materials = Value(meshData, "materials") as StringArray;
@@ -344,9 +345,8 @@ public sealed class ValveMapSceneReader
                     vertexTangents.Add(new Vector4(Vector3.UnitX, 1));
                 }
 
-                var data = vertexDataIndices[vertex];
-                vertexBlend.Add(paintBlend is not null && data >= 0 && data < paintBlend.Count ? paintBlend[data] : new Vector4(0, 0, 0, 255));
-                vertexTint.Add(paintTint is not null && data >= 0 && data < paintTint.Count ? paintTint[data] : new Vector4(255));
+                vertexBlend.Add(paintBlend is not null && corner >= 0 && corner < paintBlend.Count ? paintBlend[corner] : Vector4.Zero);
+                vertexTint.Add(paintTint is not null && corner >= 0 && corner < paintTint.Count ? paintTint[corner] : Vector4.One);
             }
 
             // Hammer writes zeroed normals for some corners; Newell's method over the
@@ -453,9 +453,9 @@ public sealed class ValveMapSceneReader
 
         foreach (var stream in streams)
         {
+            var standard = stream is null ? null : Value(stream, "standardAttributeName") as string;
             if (stream is not null
-                && Value(stream, "standardAttributeName") is string name
-                && name == streamName)
+                && (standard == streamName || string.IsNullOrEmpty(standard) && Value(stream, "semanticName") as string == streamName))
             {
                 return Value(stream, "data");
             }

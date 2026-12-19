@@ -32,6 +32,10 @@ public sealed class ValveMapSceneReaderTests
             Assert.Equal<float>([0, 0, 32, 16, 0, 32, 16, 16, 32, 0, 16, 32], mesh.Positions.ToArray());
             Assert.All(Enumerable.Range(0, 4), corner =>
                 Assert.Equal(1f, mesh.Normals[corner * 3 + 2]));
+            // The face loop starts at half-edge 6, whose corner data is the seventh entry.
+            Assert.Equal(16, mesh.VertexPaintBlend.Length);
+            Assert.Equal(0.6f, mesh.VertexPaintBlend[0]);
+            Assert.Equal(0f, mesh.VertexPaintBlend[4]);
 
             var prop = Assert.Single(scene.Props);
             Assert.Equal("prop_static", prop.ClassName);
@@ -280,6 +284,13 @@ public sealed class ValveMapSceneReaderTests
             {
                 new(0, 0, 0), new(16, 0, 0), new(16, 16, 0), new(0, 16, 0),
             },
+        });
+        // Hammer names its vertex paint streams only by semantic, per face corner, in 0-1.
+        mesh["faceVertexData"] = DataArray(model, new Element(model, "VertexPaintBlendParams:0", null, "CDmePolygonMeshDataStream")
+        {
+            ["standardAttributeName"] = "",
+            ["semanticName"] = "VertexPaintBlendParams",
+            ["data"] = new Vector4Array(Enumerable.Range(0, 8).Select(corner => new Vector4(corner / 10f, 0, 0, 0))),
         });
         mesh["faceData"] = DataArray(model, new Element(model, "materialindex:0", null, "CDmePolygonMeshDataStream")
         {

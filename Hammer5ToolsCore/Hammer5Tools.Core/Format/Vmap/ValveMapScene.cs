@@ -21,10 +21,10 @@ public sealed record ValveMapSceneMesh(
     /// <summary>Per-vertex tangent and bitangent sign (4 floats each), or empty when the mesh has none.</summary>
     public ImmutableArray<float> Tangents { get; init; } = [];
 
-    /// <summary>Per-vertex paint blend weights (4 floats each, 0-255), or empty when the mesh is unpainted.</summary>
+    /// <summary>Per-vertex paint blend weights (4 floats each, 0-1), or empty when the mesh is unpainted.</summary>
     public ImmutableArray<float> VertexPaintBlend { get; init; } = [];
 
-    /// <summary>Per-vertex paint tint (4 floats each, 0-255), or empty when the mesh is unpainted.</summary>
+    /// <summary>Per-vertex paint tint (4 floats each, 0-1), or empty when the mesh is unpainted.</summary>
     public ImmutableArray<float> VertexPaintTint { get; init; } = [];
 }
 

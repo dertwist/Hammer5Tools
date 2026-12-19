@@ -168,7 +168,7 @@ internal sealed class MapViewerScene
                     target = (uint)vertices.Count;
                     remap[source] = target;
                     var tangent = tangents.Length > offset * 4 + 3 ? new Vector4(tangents.Slice(offset * 4, 4)) : TangentFor(normal);
-                    vertices.Add(new MapViewerVertex(position, normal, tangent, uv, Paint(tints, offset, Color32.White), Paint(blends, offset, new Color32(0, 0, 0, 255))));
+                    vertices.Add(new MapViewerVertex(position, normal, tangent, uv, Paint(tints, offset, Color32.White), Paint(blends, offset, new Color32(0, 0, 0, 0))));
                     minimum = Vector3.Min(minimum, position);
                     maximum = Vector3.Max(maximum, position);
                 }
@@ -191,7 +191,7 @@ internal sealed class MapViewerScene
             return fallback;
         }
 
-        static byte Channel(float value) => (byte)Math.Clamp(MathF.Round(value), 0, 255);
+        static byte Channel(float value) => (byte)Math.Clamp(MathF.Round(value * 255), 0, 255);
         return new Color32(Channel(values[offset * 4]), Channel(values[offset * 4 + 1]), Channel(values[offset * 4 + 2]), Channel(values[offset * 4 + 3]));
     }
 
