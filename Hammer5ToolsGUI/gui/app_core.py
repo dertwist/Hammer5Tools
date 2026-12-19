@@ -67,6 +67,7 @@ from gui.widgets import UnsavedFilesDialog, exception_handler
 from gui.shell.addon_selector import AddonSelector, PLACEHOLDERS as ADDON_PLACEHOLDERS
 from gui.shell.editors import EditorSlot, collect_unsaved, register_builders, teardown
 from gui.shell.menu_bar import build_menu_bar
+from gui.shell.title_bar import install_title_bar
 from gui.shell.quick_actions import QuickActions
 from gui.shell.tabs import insert_tab_after
 from gui.shell.tray import TrayIcon, set_docks_visible
@@ -162,7 +163,10 @@ class MainWindow(QMainWindow):
         self.addon_selector.resolve_saved_addon()
         self.setup_tabs()
         self.setup_buttons()
-        build_menu_bar(self)
+        if sys.platform == "win32":
+            install_title_bar(self, build_menu_bar(self))
+        else:
+            self.setMenuBar(build_menu_bar(self))
         self.current_tab(False)
 
         self.setWindowTitle("Hammer 5 Tools")

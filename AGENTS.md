@@ -150,6 +150,10 @@ replacement with retained backups; batches have no rollback.
   actions through its own `QMenuBar`; the shell hides it and shows its menus
   under Editor, which also keeps their shortcuts alive. Main menu items carry
   no shortcuts.
+- On Windows the main window has no native caption: `gui/shell/title_bar.py`
+  puts the icon, menu and window buttons in the tab row's corners and answers
+  WM_NCHITTEST. A widget added to that row is clickable; to make it drag the
+  window, set its `titleBarDragArea` property.
 
 ### Background work
 

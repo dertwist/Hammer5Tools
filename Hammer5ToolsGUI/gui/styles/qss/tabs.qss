@@ -84,3 +84,29 @@ QToolButton#DocumentNewTabButton:hover {
 QToolButton#DocumentNewTabButton:pressed {
     background-color: @border;
 }
+
+/* Window buttons in the compact title bar (gui/shell/title_bar.py). */
+QToolButton#titleBarMinimize,
+QToolButton#titleBarMaximize,
+QToolButton#titleBarClose {
+    font-family: "Segoe MDL2 Assets";
+    font-size: 10px;
+    color: @text;
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    min-width: 46px;
+    max-width: 46px;
+    min-height: 30px;
+    padding: 0px;
+}
+
+QToolButton#titleBarMinimize:hover,
+QToolButton#titleBarMaximize:hover {
+    background-color: @hex_363637;
+}
+
+QToolButton#titleBarClose:hover {
+    background-color: @error;
+    color: @selection_text;
+}

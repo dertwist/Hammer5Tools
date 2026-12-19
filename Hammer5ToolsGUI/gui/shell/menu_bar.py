@@ -28,12 +28,14 @@ OPENERS = {
 
 
 def build_menu_bar(window) -> QMenuBar:
-    """Create the menu bar for ``window`` (the MainWindow) and install it."""
+    """Create the menu bar for ``window`` (the MainWindow); the caller places it."""
     bar = QMenuBar(window)
 
     file_menu = bar.addMenu("&File")
     file_menu.addAction("Open...", lambda: open_file(window))
     file_menu.addAction("Save all", lambda: save_all(window))
+    file_menu.addSeparator()
+    file_menu.addAction("Settings...", window.open_preferences_dialog)
     file_menu.addSeparator()
     file_menu.addAction("Exit", window.exit_application)
 
@@ -43,7 +45,7 @@ def build_menu_bar(window) -> QMenuBar:
     undo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.undo()))
     redo.triggered.connect(lambda: _with_stack(window, lambda stack: stack.redo()))
     edit_menu.addSeparator()
-    edit_menu.addAction("Preferences...", window.open_preferences_dialog)
+    edit_menu.addAction("Settings...", window.open_preferences_dialog)
     edit_menu.aboutToShow.connect(lambda: _refresh_undo(window, undo, redo))
 
     view_menu = bar.addMenu("&View")
@@ -87,7 +89,6 @@ def build_menu_bar(window) -> QMenuBar:
     help_menu.addAction("Discord community", window.open_discord)
     help_menu.addAction("GitHub repository", lambda: webbrowser.open(GITHUB_URL))
 
-    window.setMenuBar(bar)
     return bar
 
 
