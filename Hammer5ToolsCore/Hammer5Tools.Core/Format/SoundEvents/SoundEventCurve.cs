@@ -22,6 +22,9 @@ public sealed class SoundEventCurve
         outputMax = knots.Max(knot => knot.Y);
     }
 
+    /// <summary>Gets the number of distinct points.</summary>
+    public int Count => knots.Length;
+
     /// <summary>Gets the first point's x.</summary>
     public double MinX => knots[0].X;
 

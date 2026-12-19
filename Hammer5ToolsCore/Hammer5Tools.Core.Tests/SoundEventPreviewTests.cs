@@ -118,11 +118,60 @@ public sealed class SoundEventPreviewTests
         var bank = new SoundEventBank();
         bank.AddJson(JsonDocument.Parse("""
             {"beep": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_interval_min": 2, "retrigger_interval_max": 2,
-                      "delay": 5, "vsnd_files_track_01": "sounds/beep.vsnd"}}
+                      "delay": 0.5, "vsnd_files_track_01": "sounds/beep.vsnd"}}
             """).RootElement);
         var starts = Schedule(bank, "beep", to: 9, seconds: 3).Instances.Select(instance => instance.Start).ToArray();
 
-        await Assert.That(starts).IsEquivalentTo([2.0, 4.0, 6.0, 8.0]);
+        // Copies spawn at 2, 4, 6, 8 and each waits the event's delay.
+        await Assert.That(starts).IsEquivalentTo([2.5, 4.5, 6.5, 8.5]);
+    }
+
+    [Test]
+    public async Task RetriggerCountZeroPlaysNothingAndChildrenRestartWithEachCopy()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"none": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_count": 0, "vsnd_files_track_01": "sounds/a.vsnd"},
+             "kid": {"type": "csgo_mega", "vsnd_files_track_01": "sounds/kid.vsnd"},
+             "parent": {"type": "csgo_mega", "enable_retrigger": true, "retrigger_count": 2, "retrigger_interval_min": 1, "retrigger_interval_max": 1,
+                        "enable_child_events": true, "soundevent_01": "kid", "vsnd_files_track_01": "sounds/p.vsnd"},
+             "late": {"type": "csgo_mega", "delay": 3, "enable_child_events": true, "soundevent_01": "kid", "vsnd_files_track_01": "sounds/p.vsnd"}}
+            """).RootElement);
+        var kids = Schedule(bank, "parent").Instances.Where(instance => instance.File == "sounds/kid.vsnd").Select(instance => instance.Start).ToArray();
+        var late = Schedule(bank, "late").Instances;
+
+        await Assert.That(Schedule(bank, "none").Instances.Count).IsEqualTo(0);
+        await Assert.That(kids).IsEquivalentTo([0.0, 1.0, 2.0]);
+        await Assert.That(late.Single(instance => instance.File == "sounds/kid.vsnd").Start).IsEqualTo(0.0);
+        await Assert.That(late.Single(instance => instance.File == "sounds/p.vsnd").Start).IsEqualTo(3.0);
+    }
+
+    [Test]
+    public async Task WithoutADistanceCurveTheVolumeDoesNotFallOff()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"far": {"type": "csgo_mega", "position": [5000, 0, 0], "vsnd_files_track_01": "sounds/far.vsnd"},
+             "flat": {"type": "csgo_mega", "position": [5000, 0, 0], "distance_volume_mapping_curve": [[0, 0.5, 0, 0, 2, 3]], "vsnd_files_track_01": "sounds/far.vsnd"}}
+            """).RootElement);
+
+        await Assert.That(Schedule(bank, "far").Instances.Single().DistanceGain).IsEqualTo(1.0);
+        await Assert.That(Schedule(bank, "flat").Instances.Single().DistanceGain).IsEqualTo(1.0);
+    }
+
+    [Test]
+    public async Task MusicPlaysBetweenTheTrackStartAndEndPoints()
+    {
+        var bank = new SoundEventBank();
+        bank.AddJson(JsonDocument.Parse("""
+            {"song": {"type": "csgo_music", "vsnd_files": ["sounds/music/a.vsnd"], "startpoint_01": 2, "endpoint_01": 7, "position": [900, 0, 0]}}
+            """).RootElement);
+        var song = new SoundEventScheduler(bank, _ => new SoundFileInfo(10, null, null))
+            .Schedule(new SoundScheduleRequest("song", 1, 0, 60, Vector3.Zero)).Instances.Single();
+
+        await Assert.That(song.FileOffset).IsEqualTo(2.0);
+        await Assert.That(song.End).IsEqualTo(5.0);
+        await Assert.That(song.Position).IsNull();
     }
 
     [Test]

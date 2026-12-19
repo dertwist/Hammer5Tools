@@ -33,8 +33,9 @@ public sealed record SoundSchedule(
 /// <remarks>
 /// Field semantics follow ValveResourceFormat's csgo_mega player where it reads a field, and design/soundevent-preview/DESIGN.md
 /// section 2 elsewhere. A retriggered event plays copies of itself: the first one interval after the start (or after
-/// <c>delay</c> with <c>retrigger_first_uses_delay</c>), the next ones each a fresh interval after the previous start, so
-/// long sounds overlap; copies only start while the listener is inside <c>retrigger_radius</c>.
+/// <c>delay</c> with <c>retrigger_first_uses_delay</c>, in which case copies have no delay of their own), the next ones each a
+/// fresh interval after the previous start, so long sounds overlap; copies only start while the listener is inside
+/// <c>retrigger_radius</c>, and each copy starts the child events again.
 /// </remarks>
 public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundFileInfo?> files, IReadOnlyDictionary<string, double>? mixVolumes = null)
 {
@@ -95,46 +96,54 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
         var retrigger = definition.Bool("enable_retrigger") == true;
         var firstUsesDelay = definition.Bool("retrigger_first_uses_delay") == true;
-        // Retriggered copies start without the event's delay unless the first wait uses it.
-        var delay = retrigger && !firstUsesDelay ? 0 : definition.Number("delay", 0);
-        var time = start + (retrigger ? 0 : Math.Max(delay, 0));
-        if (delay > 0)
-            markers.Add(new SoundMarker(id, "delay", start, time));
-
-        var previousTrack = -1;
+        var authoredDelay = definition.Number("delay", 0);
         var count = (int)definition.Number("retrigger_count", -1);
         var intervalMin = definition.Number("retrigger_interval_min", 1);
         var intervalMax = definition.Number("retrigger_interval_max", 1);
         var startTime = definition.Bool("randomize_start_time") == true;
+        var music = definition.IsMusic;
         var radius = definition.Number("retrigger_radius", 1000);
         var outOfRange = retrigger && position is { } source && Vector3.Distance(source, request.Listener) >= radius;
         if (outOfRange)
             diagnostics.Add($"'{name}' is farther than its retrigger radius ({radius:0} u); it starts no plays here.");
 
+        // Children start with the event, before its delay; a retriggered event starts them again with each copy.
+        if (retrigger)
+            StartChildren(id, children, start, definition.ChildPosition(position), path, lane, childAncestors, -1);
+
+        var previousTrack = -1;
+        var clock = start;
         for (var index = 0; ; index++)
         {
             var random = new SoundRandom(Hash(request.Seed, path, index));
             if (retrigger)
             {
-                // Intervals run start to start; the floor keeps a zero interval from spawning endless copies at one time.
-                var wait = index == 0 && firstUsesDelay ? Math.Max(definition.Number("delay", 0), 0) : Lerp(intervalMin, intervalMax, random.NextDouble());
-                time += Math.Max(wait, 0.01);
+                // Copies are spawned start to start; the floor keeps a zero interval from spawning endless copies at one time.
+                var wait = index == 0 && firstUsesDelay ? authoredDelay + definition.DelayRandom(random) : Lerp(intervalMin, intervalMax, random.NextDouble());
+                clock += Math.Max(wait, 0.01);
             }
 
-            if (outOfRange || time >= request.To || (request.StopAt is { } stop && time >= stop) || instances.Count >= request.MaxInstances || (count > 0 && index >= count))
+            if (outOfRange || clock >= request.To || (request.StopAt is { } stop && clock >= stop) || instances.Count >= request.MaxInstances
+                || (retrigger && count >= 0 && index >= count))
             {
-                if (retrigger && !outOfRange && count <= 0 && instances.Count < request.MaxInstances && request.StopAt is null)
+                if (retrigger && !outOfRange && count < 0 && instances.Count < request.MaxInstances && request.StopAt is null)
                     infinite = true;
                 break;
             }
 
+            // A copy waits the event's delay unless the first wait already used it.
+            var delay = retrigger && firstUsesDelay ? 0 : authoredDelay + definition.DelayRandom(random);
             var volumeDraw = definition.Draw(random, "volume", 1, "volume_random_min", "volume_random_max");
             var pitchDraw = definition.Draw(random, "pitch", 1, "pitch_random_min", "pitch_random_max");
             // The game does not cap an authored volume at 1; the mixgroup scales it like the game mix does.
             var volume = Math.Max(volumeDraw[0] + Lerp(volumeDraw[1], volumeDraw[2], volumeDraw[3]), 0)
                 * (definition.Mixgroup is { } group && mixVolumes is not null && mixVolumes.TryGetValue(group, out var mix) ? mix : 1);
             var pitch = Math.Clamp(pitchDraw[0] + Lerp(pitchDraw[1], pitchDraw[2], pitchDraw[3]), 0.25, 4);
-            var instancePosition = definition.InstancePosition(position, request.Listener, random);
+            var instancePosition = music ? null : definition.InstancePosition(position, request.Listener, random);
+
+            var time = clock + Math.Max(delay, 0);
+            if (delay > 0)
+                markers.Add(new SoundMarker(id, "delay", clock, time));
 
             double? end = time;
             if (tracks.Count > 0)
@@ -147,14 +156,17 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
                     missing.Add(file);
 
                 var seconds = info?.Seconds ?? 0;
-                var offset = delay < 0 ? -delay : startTime ? random.NextDouble() * (info?.LoopEnd ?? seconds) : 0;
+                // A negative delay and a random start both skip into the file.
+                var skip = Math.Max(-delay, 0) + (startTime ? random.NextDouble() * seconds : 0);
+                var offset = music ? definition.Number($"startpoint_{track + 1:00}", 0) : skip;
                 var loops = info?.LoopStart is not null;
                 if (loops && offset >= info!.LoopEnd)
                     offset = info.LoopStart!.Value + (offset - info.LoopStart.Value) % Math.Max(info.LoopEnd!.Value - info.LoopStart.Value, 0.001);
                 else
                     offset = Math.Min(offset, seconds);
 
-                end = loops ? null : time + (seconds - offset) / pitch;
+                var stopPoint = music && definition.Number($"endpoint_{track + 1:00}", 0) is > 0 and var point ? Math.Min(point, seconds) : seconds;
+                end = loops ? null : time + Math.Max(stopPoint - offset, 0) / pitch;
                 if (request.StopAt is { } stopAt && (end is null || end > stopAt))
                     end = stopAt + definition.FadeSeconds;
                 if (loops)
@@ -170,15 +182,20 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
                     markers.Add(new SoundMarker(id, "end", e, null));
             }
 
-            for (var child = 0; child < children.Count; child++)
-            {
-                markers.Add(new SoundMarker(id, "child", time, null));
-                Node(children[child], id, time, definition.ChildPosition(instancePosition), $"{path}/{child}:{index}", $"{lane}/{child}", childAncestors);
-            }
+            StartChildren(id, children, clock, definition.ChildPosition(instancePosition), path, lane, childAncestors, index);
 
             // A looping sound never ends, so further copies would only stack the same loop.
             if (!retrigger || end is null)
                 break;
+        }
+    }
+
+    private void StartChildren(int id, IReadOnlyList<string> children, double time, Vector3? position, string path, string lane, HashSet<string> ancestors, int index)
+    {
+        for (var child = 0; child < children.Count; child++)
+        {
+            markers.Add(new SoundMarker(id, "child", time, null));
+            Node(children[child], id, time, position, $"{path}/{child}:{index}", $"{lane}/{child}", ancestors);
         }
     }
 
@@ -336,8 +353,9 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
     private sealed class Definition(Dictionary<string, object?> data)
     {
-        private readonly SoundEventCurve? distanceCurve = SoundEventCurve.Parse(data.GetValueOrDefault("distance_volume_mapping_curve"));
-        private readonly SoundEventCurve? fadeCurve = SoundEventCurve.Parse(data.GetValueOrDefault("fadetime_volume_mapping_curve"));
+        // A curve needs two points to be evaluated at all; with fewer the game keeps the default value.
+        private readonly SoundEventCurve? distanceCurve = SoundEventCurve.Parse(data.GetValueOrDefault("distance_volume_mapping_curve")) is { Count: >= 2 } distance ? distance : null;
+        private readonly SoundEventCurve? fadeCurve = SoundEventCurve.Parse(data.GetValueOrDefault("fadetime_volume_mapping_curve")) is { Count: >= 2 } fade ? fade : null;
 
         public IReadOnlyList<string> Tracks { get; } = SoundEventValue.Strings(data.GetValueOrDefault("vsnd_files_track_01") ?? data.GetValueOrDefault("vsnd_files"));
 
@@ -346,7 +364,19 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
         public string? Mixgroup => data.GetValueOrDefault("mixgroup") as string;
 
-        public double FadeSeconds => fadeCurve?.MaxX ?? Number("volume_fade_out", 0);
+        public bool IsMusic => string.Equals(data.GetValueOrDefault("type") as string, "csgo_music", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Gets how long a stopped voice keeps sounding: the fade-time curve, then a short voice fade.</summary>
+        public double FadeSeconds => IsMusic
+            ? Math.Max(Number("volume_fade_out_input_max", 1), 0)
+            : (Bool("use_fadetime_volume_mapping_curve") != false ? fadeCurve?.MaxX ?? 0 : 0) + Math.Max(Number("voice_fade_out_time", 0.2), 0);
+
+        public double DelayRandom(SoundRandom random)
+        {
+            var min = Number("delay_random_min", 0);
+            var max = Number("delay_random_max", 0);
+            return min != 0 || max != 0 ? Lerp(min, max, random.NextDouble()) : 0;
+        }
 
         public double Number(string key, double fallback) =>
             SoundEventValue.TryNumber(data.GetValueOrDefault(key), out var value) ? value : fallback;
@@ -361,14 +391,11 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
             return [Number(key, fallback), min, max, min != 0 || max != 0 ? random.NextDouble() : 0];
         }
 
-        public double DistanceGain(double distance)
-        {
-            if (distanceCurve is not null)
-                return Math.Max(distanceCurve.Evaluate(distance), 0);
-            // VRF's fallback falloff without a curve: (e^(1 - d/R) - 1) / (e - 1), R = 1000.
-            var range = 1000.0;
-            return Math.Clamp((Math.Exp(1 - distance / range) - 1) / (Math.E - 1), 0, 1);
-        }
+        /// <summary>Gets the distance volume; an event without a usable distance curve does not fade with distance.</summary>
+        public double DistanceGain(double distance) =>
+            Bool("use_distance_volume_mapping_curve") != false && distanceCurve is not null
+                ? Math.Max(distanceCurve.Evaluate(distance * Number("distance_multiplier", 1)), 0)
+                : 1;
 
         public Vector3? SetChildPositionFromParent(Vector3? inherited)
         {
