@@ -58,6 +58,13 @@ def _plain(value):
     return getattr(value, "value", str(value))
 
 
+def _describe_error(error: Exception) -> str:
+    text = str(error) or type(error).__name__
+    if "h5t_sound" in text and "not found" in text:
+        return "Preview unavailable: Hammer5Tools.Core is out of date.\nRebuild it (makefile.py --build-libs) and restart."
+    return f"Preview unavailable:\n{text}"
+
+
 class PreviewController(QObject):
     """One controller feeds both timeline views, the strip and the position window."""
 
@@ -75,6 +82,7 @@ class PreviewController(QObject):
         self.seed = 1
         self.listener = (0.0, 0.0, 0.0)
         self.schedule: dict | None = None
+        self.error: str | None = None  # why the last simulation failed; the timeline shows it
         self.position = 0.0
         self.reroll_on_play = False
         self.muted: set[int] = set()
@@ -135,6 +143,7 @@ class PreviewController(QObject):
 
     def refresh(self) -> None:
         self._generation += 1
+        self.error = None
         if not self.event_name:
             self.schedule = None
             self._all_voices = []
@@ -175,7 +184,10 @@ class PreviewController(QObject):
             return
         self._busy = False
         if isinstance(result, Exception):
-            self.message_changed.emit(f"Preview unavailable: {result}")
+            self.error = _describe_error(result)
+            self.schedule = None
+            self.message_changed.emit("")
+            self.schedule_changed.emit(None)
             return
         self.schedule = result
         self._all_voices = self._voices(result)

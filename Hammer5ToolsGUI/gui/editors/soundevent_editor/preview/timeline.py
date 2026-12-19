@@ -166,8 +166,14 @@ class TimelineView(QWidget):
         painter.fillRect(self.rect(), QColor(active.surface_input))
         schedule = self._controller.schedule
         if not schedule:
-            painter.setPen(QColor(active.text_muted))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select an event to preview" if not self._controller.event_name else "Simulating...")
+            error = self._controller.error
+            if error:
+                painter.setPen(QColor(active.warning))
+                text = error
+            else:
+                painter.setPen(QColor(active.text_muted))
+                text = "Select an event to preview" if not self._controller.event_name else "Simulating..."
+            painter.drawText(self.rect().adjusted(12, 4, -12, -4), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
             return
         track = self._track_rect()
         lane_height = self._lane_height(track)
