@@ -482,7 +482,7 @@ class MainWindow(QMainWindow):
             b.setProperty("h5Component", "mainMenuToolButton")
         self.ui.utilities_button.setMinimumWidth(0)
 
-        h = 24
+        h = 26
         for w in (
             self.ui.my_twitter_button,
             self.ui.discord,
