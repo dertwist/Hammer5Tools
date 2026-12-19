@@ -1,4 +1,4 @@
-"""The main window menu bar: Editor borrows the active tab's menus."""
+"""The main window menu bar shows the active tab's own menus."""
 
 import sys
 
@@ -27,7 +27,7 @@ def test_editor_menu_borrows_the_tab_menus_without_copying_actions():
     page, menus = _page_with_menu_bar("File", "Edit")
     editor_menu = QMenu()
 
-    menu_bar.fill_editor_menu(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
 
     assert editor_menu.actions() == [m.menuAction() for m in menus]
     assert menus[0].actions()[0].text() == "Save"
@@ -38,27 +38,30 @@ def test_refilling_the_editor_menu_keeps_the_tab_menus_alive():
     page, menus = _page_with_menu_bar("File")
     editor_menu = QMenu()
 
-    menu_bar.fill_editor_menu(editor_menu, page)
-    menu_bar.fill_editor_menu(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
 
     assert editor_menu.actions() == [m.menuAction() for m in menus]
     assert [m.title() for m in menus] == ["File"]
     page.close()
 
 
-def test_editor_menu_says_so_when_the_tab_has_no_menus():
-    editor_menu = QMenu()
+def test_switching_to_a_tab_without_menus_empties_the_bar():
+    page, _menus = _page_with_menu_bar("File")
+    bar = QMenuBar()
+    menu_bar.fill_editor_menus(bar, page)
 
-    menu_bar.fill_editor_menu(editor_menu, QWidget())
+    menu_bar.fill_editor_menus(bar, QWidget())
 
-    assert [(a.text(), a.isEnabled()) for a in editor_menu.actions()] == [("No actions for this editor", False)]
+    assert bar.actions() == []
+    page.close()
 
 
 def test_embedded_menu_bars_are_hidden():
     page, _menus = _page_with_menu_bar("File")
     editor_menu = QMenu()
 
-    menu_bar.fill_editor_menu(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
 
     assert page.findChildren(QMenuBar)[0].isHidden()
     page.close()
@@ -77,7 +80,7 @@ def test_only_the_shown_document_contributes_its_menus():
     documents[1].hide()
     editor_menu = QMenu()
 
-    menu_bar.fill_editor_menu(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
 
     assert [a.text() for a in editor_menu.actions()] == ["Shown"]
     page.close()
@@ -85,7 +88,7 @@ def test_only_the_shown_document_contributes_its_menus():
 
 def test_editor_shortcuts_keep_working_once_their_menu_bar_is_hidden():
     window = QMainWindow()
-    editor_menu = window.menuBar().addMenu("Editor")
+    editor_menu = window.menuBar()
     page, menus = _page_with_menu_bar("File")
     page.setParent(window)
     window.setCentralWidget(page)
@@ -96,7 +99,7 @@ def test_editor_shortcuts_keep_working_once_their_menu_bar_is_hidden():
     window.show()
     QTest.qWaitForWindowActive(window)
 
-    menu_bar.fill_editor_menu(editor_menu, page)
+    menu_bar.fill_editor_menus(editor_menu, page)
     QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
 
     assert page.findChildren(QMenuBar)[0].isHidden()

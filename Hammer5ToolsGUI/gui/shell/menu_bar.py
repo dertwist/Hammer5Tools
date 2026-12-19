@@ -1,12 +1,11 @@
-"""The main window's menu bar: a single Editor menu.
+"""The main window's menu bar shows the menus of the active editor tab.
 
-The bar is fixed; only Editor follows the active tab. Editors keep building their
-own menu bars, which are hidden here; Editor borrows those menus instead of copying
-their actions, so every shortcut keeps exactly one owner.
+Editors keep building their own menu bars, which are hidden here; the main bar borrows
+those menus instead of copying their actions, so every shortcut keeps exactly one owner.
 
 Qt ignores the shortcuts of an action whose only widget is a hidden menu bar. The
-borrowed menus are what keep them working, through this visible bar, so Editor is
-refilled whenever the active tab, document or focus changes, not only when opened.
+borrowed menus are what keep them working, through this visible bar, so the bar is
+refilled whenever the active tab, document or focus changes.
 """
 
 from __future__ import annotations
@@ -19,19 +18,16 @@ def build_menu_bar(window) -> QMenuBar:
     """Create the menu bar for ``window`` (the MainWindow); the caller places it."""
     bar = QMenuBar(window)
 
-    editor_menu = bar.addMenu("E&ditor")
-
-    def refresh_editor_menu(*_args) -> None:
-        # Refilling while a menu is open would close the submenu under the cursor.
+    def refresh(*_args) -> None:
+        # Refilling while a menu is open would close the menu under the cursor.
         if QApplication.activePopupWidget() is None:
-            fill_editor_menu(editor_menu, current_page(window))
+            fill_editor_menus(bar, current_page(window))
+            bar.setVisible(bool(bar.actions()))  # an empty bar would leave a gap in the title row
 
-    editor_menu.aboutToShow.connect(refresh_editor_menu)
     # Deferred: a tab's editor is built by an earlier currentChanged slot.
-    window.ui.MainWindowTools_tabs.currentChanged.connect(lambda _index: QTimer.singleShot(0, refresh_editor_menu))
-    QApplication.instance().focusChanged.connect(refresh_editor_menu)
-    QTimer.singleShot(0, refresh_editor_menu)
-
+    window.ui.MainWindowTools_tabs.currentChanged.connect(lambda _index: QTimer.singleShot(0, refresh))
+    QApplication.instance().focusChanged.connect(refresh)
+    QTimer.singleShot(0, refresh)
     return bar
 
 
@@ -39,8 +35,8 @@ def current_page(window) -> QWidget | None:
     return window.ui.MainWindowTools_tabs.currentWidget()
 
 
-def fill_editor_menu(menu: QMenu, page: QWidget | None) -> None:
-    """Hide the menu bars embedded in ``page`` and show the active one's menus as submenus.
+def fill_editor_menus(target: QMenuBar | QMenu, page: QWidget | None) -> None:
+    """Hide the menu bars embedded in ``page`` and show the active one's menus in ``target``.
 
     The active bar is the one whose owner (an editor, or one SmartProp document) is shown.
     """
@@ -54,16 +50,12 @@ def fill_editor_menu(menu: QMenu, page: QWidget | None) -> None:
         # deletes the editor's own menu; match the bar's direct child menus instead.
         submenu_actions = {child.menuAction() for child in bar.findChildren(QMenu, options=Qt.FindDirectChildrenOnly)}
         wanted.extend(action for action in bar.actions() if action in submenu_actions)
-    if wanted and menu.actions() == wanted:
+    if target.actions() == wanted:
         return
-    for action in menu.actions():
-        menu.removeAction(action)
-        if action.parent() is menu:
-            action.deleteLater()
+    for action in target.actions():
+        target.removeAction(action)
     for action in wanted:
-        menu.addAction(action)
-    if not wanted:
-        menu.addAction("No actions for this editor").setEnabled(False)
+        target.addAction(action)
 
 
 def tab_menu_bars(page: QWidget | None) -> list[QMenuBar]:
