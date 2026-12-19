@@ -230,6 +230,7 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
 
             writer.WriteEndObject();
             writer.WriteBoolean("useTimeCurve", SoundEventValue.Bool(node.Resolved.GetValueOrDefault("use_time_volume_mapping_curve")) == true);
+            WriteInfo(writer, node.Resolved);
             writer.WriteEndObject();
         }
 
@@ -295,6 +296,24 @@ public sealed class SoundEventScheduler(SoundEventBank bank, Func<string, SoundF
         writer.WriteEndObject();
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>The resolved fields the timeline headers and the play-position window describe.</summary>
+    private static void WriteInfo(Utf8JsonWriter writer, Dictionary<string, object?> data)
+    {
+        writer.WriteStartObject("info");
+        if (SoundEventValue.Vector(data.GetValueOrDefault("position")) is { } position)
+            WriteNumbers(writer, "position", [position.X, position.Y, position.Z]);
+        writer.WriteBoolean("relative", SoundEventValue.Bool(data.GetValueOrDefault("position_relative_to_player")) == true);
+        foreach (var key in (string[])["delay", "volume", "pitch", "retrigger_interval_min", "retrigger_interval_max",
+                     "randomize_position_min_radius", "randomize_position_max_radius"])
+        {
+            if (SoundEventValue.TryNumber(data.GetValueOrDefault(key), out var value))
+                writer.WriteNumber(key, value);
+        }
+
+        writer.WriteBoolean("retrigger", SoundEventValue.Bool(data.GetValueOrDefault("enable_retrigger")) == true);
+        writer.WriteEndObject();
     }
 
     private static void WriteNumbers(Utf8JsonWriter writer, string name, IEnumerable<double> values)
