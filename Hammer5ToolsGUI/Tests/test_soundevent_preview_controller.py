@@ -101,3 +101,56 @@ def test_position_is_what_is_heard_not_what_the_sink_consumed(qt_app):
     assert controller._current_position() == pytest.approx(1.0 + 2.0 - 0.1 - OUTPUT_ENGINE_LATENCY)
     controller._sink = None
     controller.shutdown()
+
+
+def test_dragging_the_listener_coalesces_simulations_and_keeps_the_document_json(qt_app):
+    calls = []
+
+    class Session(_Session):
+        def schedule(self, request):
+            calls.append(request)
+            result = super().schedule(request)
+            result["instances"][0]["position"] = [100.0, 0.0, 0.0]
+            return result
+
+    provided = []
+    controller = PreviewController(lambda: provided.append(1) or {"ev": {"type": "csgo_mega"}})
+    session = Session()
+    session.release.set()
+    controller._session = session
+    controller.event_name = "ev"
+    controller.refresh()
+    assert _wait(lambda: not controller._busy and controller._all_voices)
+    calls.clear()
+    provided.clear()
+
+    for step in range(30):  # one quick sweep: far more moves than the ~30 Hz re-simulation allows
+        controller.set_listener((0.0, float(step * 10), 0.0), dragging=True)  # source ends up on the right
+        QCoreApplication.processEvents()
+    voice = controller._all_voices[0]
+    assert voice.gain_left < voice.gain_right  # panned at once from the last schedule, before any re-simulation
+    assert _wait(lambda: calls and not controller._busy)
+    assert len(calls) <= 3 and calls[-1]["listener"][1] > 0
+    assert not provided and isinstance(calls[-1]["events"], str)  # the document was not serialized again
+
+    controller.set_listener(controller.listener)  # release: one full refresh
+    assert _wait(lambda: provided and not controller._busy and not controller.listener_dragging)
+    controller.shutdown()
+
+
+def test_session_splices_preserialized_events_into_the_request():
+    import json
+
+    from core.bridge.core import SoundPreviewSession
+
+    class Native:
+        def sound_session_open(self, request):
+            return 1
+
+        def sound_schedule(self, handle, request):
+            self.sent = request
+            return {}
+
+    session = SoundPreviewSession(Native(), {})
+    session.schedule({"event": "ev", "listener": [1, 2, 3], "events": json.dumps({"ev": {"volume": 0.5}})})
+    assert json.loads(session._native.sent) == {"event": "ev", "listener": [1, 2, 3], "events": {"ev": {"volume": 0.5}}}

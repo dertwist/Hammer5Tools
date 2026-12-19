@@ -295,10 +295,13 @@ class MixerDevice(QIODevice):
         self._worker = threading.Thread(target=self._work, name="sound-preview-mixer", daemon=True)
         self._worker.start()
 
-    def set_voices(self, voices: list[Voice]) -> None:
+    def set_voices(self, voices: list[Voice], rewind: bool = True) -> None:
+        """``rewind=False`` keeps the audio mixed ahead: for gain-only changes, which then glide in from the next block
+        instead of re-mixing ~100 ms of every voice."""
         with self._lock:
             self._voices = voices
-            self._rewind()
+            if rewind:
+                self._rewind()
 
     def seek_time(self, seconds: float) -> None:
         """Restarts at ``seconds``; voices already sounding there fade in instead of starting with a click."""

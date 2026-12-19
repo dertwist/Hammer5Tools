@@ -113,6 +113,8 @@ class TimelineView(QWidget):
         self._follow = follow
 
     def _on_schedule(self, schedule) -> None:
+        if self._controller.listener_dragging:
+            return  # only fades change while the listener is dragged; the release repaints once
         if not self._user_zoomed:
             self._view_start, self._view_end = 0.0, self._fit_end(schedule)
         self.update()

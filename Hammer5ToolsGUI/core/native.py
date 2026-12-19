@@ -277,9 +277,10 @@ class SmartPropNativeClient:
         """Releases a sound event preview session."""
         self._library.h5t_sound_session_close(handle)
 
-    def sound_schedule(self, handle: int, request: dict) -> dict:
-        """Returns the deterministic schedule of a sound event as Python-native JSON."""
-        payload = self._invoke(self._library.h5t_sound_schedule_json, handle, *self._buffer_arguments(self._json_bytes(request)))
+    def sound_schedule(self, handle: int, request: dict | bytes) -> dict:
+        """Returns the deterministic schedule of a sound event as Python-native JSON; ``request`` may be UTF-8 JSON."""
+        body = request if isinstance(request, bytes) else self._json_bytes(request)
+        payload = self._invoke(self._library.h5t_sound_schedule_json, handle, *self._buffer_arguments(body))
         return json.loads(payload)
 
     def sound_decode(self, handle: int, path: str) -> bytes | None:

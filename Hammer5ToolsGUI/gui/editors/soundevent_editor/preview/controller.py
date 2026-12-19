@@ -23,6 +23,7 @@ from gui.editors.soundevent_editor.preview.mixer import (
     Voice,
     resample,
     stereo_gains,
+    voice_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,11 @@ class PreviewController(QObject):
         self._relay.done.connect(self._on_done)
         self._debounce = QTimer(self, singleShot=True, interval=150)
         self._debounce.timeout.connect(self.refresh)
+        # While the listener is dragged: re-simulate at most ~30 times a second, always for the latest position.
+        self.listener_dragging = False
+        self._listener_timer = QTimer(self, singleShot=True, interval=33)
+        self._listener_timer.timeout.connect(self._refresh_for_listener)
+        self._events_json: str | None = None  # the document as JSON from the last full refresh
         self._audio_device, self._audio_format = _output_format()
         self._device = MixerDevice(self, self._audio_format.sampleRate())
         self._device.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -217,12 +223,28 @@ class PreviewController(QObject):
         self.refresh()
         return self.seed
 
-    def set_listener(self, position) -> None:
+    def set_listener(self, position, dragging: bool = False) -> None:
+        """Moves the listener; pans follow at once, distances follow the re-simulation."""
         self.listener = tuple(float(value) for value in position)
+        self.listener_dragging = dragging
         self.listener_changed.emit(self.listener)
-        self._debounce.start()
+        if self.schedule is not None:
+            self._all_voices = self._voices(self.schedule)
+            self._apply_lane_flags(rewind=False)
+        if dragging:
+            if not self._listener_timer.isActive():
+                self._listener_timer.start()
+        else:
+            self._listener_timer.stop()
+            self._debounce.start()
 
-    def refresh(self) -> None:
+    def _refresh_for_listener(self) -> None:
+        if self._busy:
+            self._listener_timer.start()  # the latest position goes out once the running job is done
+        elif self.listener_dragging:
+            self.refresh(reuse_events=True)
+
+    def refresh(self, reuse_events: bool = False) -> None:
         self._generation += 1
         self.error = None
         if not self.event_name:
@@ -231,10 +253,11 @@ class PreviewController(QObject):
             self._device.set_voices([])
             self.schedule_changed.emit(None)
             return
-        events = json.loads(json.dumps(self._events_provider() or {}, default=_plain))
+        if self._events_json is None or not reuse_events:
+            self._events_json = json.dumps(self._events_provider() or {}, default=_plain, separators=(",", ":"))
         request = {
             "event": self.event_name,
-            "events": events,
+            "events": self._events_json,
             "seed": self.seed,
             "from": 0,
             "to": self._horizon,
@@ -306,8 +329,10 @@ class PreviewController(QObject):
             self._sounds.touch({instance["file"] for instance in result["instances"]})
             result["unreadable"] = [path for path in dict.fromkeys(i["file"] for i in result["instances"]) if self._sounds.get(path) is None]
         self.schedule = result
+        before = {voice_key(voice) for voice in self._all_voices}
         self._all_voices = self._voices(result)
-        self._apply_lane_flags()
+        # A listener move only changes gains; re-mixing ahead for it would stall the drag.
+        self._apply_lane_flags(rewind=not self.listener_dragging or before != {voice_key(v) for v in self._all_voices})
         self.message_changed.emit(self._summary(result))
         self.schedule_changed.emit(result)
         if self._play_when_ready:
@@ -343,8 +368,8 @@ class PreviewController(QObject):
     def audible(self, node: int) -> bool:
         return node not in self.muted and (not self.soloed or node in self.soloed)
 
-    def _apply_lane_flags(self) -> None:
-        self._device.set_voices([voice for voice in self._all_voices if self.audible(voice.node)])
+    def _apply_lane_flags(self, rewind: bool = True) -> None:
+        self._device.set_voices([voice for voice in self._all_voices if self.audible(voice.node)], rewind)
 
     def duration(self) -> float:
         if not self.schedule:

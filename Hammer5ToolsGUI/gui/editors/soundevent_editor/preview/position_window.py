@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -69,8 +69,6 @@ def describe_source(node: dict, instance: dict | None) -> str:
 class _View(QWidget):
     """Icons, snapping and listener dragging; the subclass maps world <-> screen."""
 
-    moved = Signal(object)
-
     def __init__(self, window: PlayPositionWindow) -> None:
         super().__init__(window)
         self._window = window
@@ -114,7 +112,9 @@ class _View(QWidget):
             self._drag_to(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        self._dragging = False
+        if self._dragging:
+            self._dragging = False
+            self._window.controller.set_listener(self._controller.listener)  # the final, full re-simulation
 
     def _drag_to(self, event) -> None:
         raise NotImplementedError
@@ -242,7 +242,9 @@ class TopView(_View):
 
     def _drag_to(self, event) -> None:
         x, y = self.to_world(event.position())
-        self.moved.emit((self._snap(x, event), self._snap(y, event), self._controller.listener[2]))
+        position = (self._snap(x, event), self._snap(y, event), self._controller.listener[2])
+        if position != self._controller.listener:
+            self._controller.set_listener(position, dragging=True)
 
 
 class PlayPositionWindow(QDialog):
@@ -259,6 +261,7 @@ class PlayPositionWindow(QDialog):
         self.curve_box = self._toggle(":/icons/radio_button_unchecked_24dp.svg", "Show distance falloff rings (full / silent)", True)
         self.ring_box = self._toggle(":/valve_common/icons/tools/hammer/randomize_choices.png", "Show random-position rings", True)
         self.snap_box = self._toggle(":/valve_common/icons/tools/hammer/toggle_snap_grid.png", "Snap the listener to 16 u (or hold Shift)", False)
+
         self.grid_spin = QSpinBox(self)
         self.grid_spin.setRange(16, 4096)
         self.grid_spin.setSingleStep(16)
@@ -270,7 +273,6 @@ class PlayPositionWindow(QDialog):
 
         self.top_view = TopView(self)
         body.addWidget(self.top_view, 1)
-        self.top_view.moved.connect(controller.set_listener)
 
         panel = QVBoxLayout()
         panel.setSpacing(3)

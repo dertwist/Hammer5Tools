@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -1071,9 +1072,19 @@ class SoundPreviewSession:
         self._handle: int | None = native_client.sound_session_open(request)
 
     def schedule(self, request: Mapping[str, object]) -> dict:
-        """Returns the schedule JSON (nodes, instances, markers, missing, diagnostics) for a request."""
+        """Returns the schedule JSON (nodes, instances, markers, missing, diagnostics) for a request.
+
+        ``events`` may be given as JSON text: it is spliced in, so a large document is not serialized on every call.
+        """
         self._require_open()
-        return self._native.sound_schedule(self._handle, dict(request))
+        request = dict(request)
+        events = request.get("events")
+        if isinstance(events, str):
+            del request["events"]
+            body = json.dumps(request, separators=(",", ":"))
+            payload = f'{body[:-1]}{"," if request else ""}"events":{events}}}'.encode("utf-8")
+            return self._native.sound_schedule(self._handle, payload)
+        return self._native.sound_schedule(self._handle, request)
 
     def decode(self, path: str) -> DecodedSound | None:
         """Decodes a vsnd path from addon sources, the addon game folder or the game VPK."""
