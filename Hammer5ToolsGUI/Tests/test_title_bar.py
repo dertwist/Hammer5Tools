@@ -39,19 +39,19 @@ def test_hit_test_regions(qapp):
     assert title_bar.hit_test(window, QPoint(window.width() // 2, row_y)) == title_bar.HTCAPTION
     assert title_bar.hit_test(window, menu.mapTo(window, menu.actionGeometry(menu.actions()[0]).center())) == title_bar.HTCLIENT
     assert title_bar.hit_test(window, QPoint(400, 200)) == title_bar.HTCLIENT
-    assert title_bar.hit_test(window, QPoint(1, 150)) == title_bar.HTLEFT
-    assert title_bar.hit_test(window, QPoint(window.width() - 1, window.height() - 1)) == title_bar.HTBOTTOMRIGHT
+    assert title_bar.hit_test(window, QPoint(300, 1)) == title_bar.HTTOP
+    assert title_bar.hit_test(window, QPoint(1, 1)) == title_bar.HTTOPLEFT
     close = window.findChild(QWidget, "titleBarClose")
     assert title_bar.hit_test(window, close.mapTo(window, close.rect().center())) == title_bar.HTCLIENT
     window.close()
 
 
-def test_maximized_window_has_no_resize_edges(qapp):
+def test_maximized_window_has_no_top_resize_edge(qapp):
     window, _bar, _menu = _window(qapp)
     window.showMaximized()
     qapp.processEvents()
 
-    assert title_bar.hit_test(window, QPoint(1, 150)) == title_bar.HTCLIENT
+    assert title_bar.hit_test(window, QPoint(window.width() // 2, 1)) == title_bar.HTCAPTION
     window.close()
 
 

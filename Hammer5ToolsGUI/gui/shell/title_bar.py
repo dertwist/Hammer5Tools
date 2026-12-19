@@ -1,7 +1,7 @@
 """Compact title bar on Windows: app icon, main menu and editor tabs share the caption row.
 
-The native caption is removed (WM_NCCALCSIZE) while the window keeps its thick frame and
-caption styles, so snapping, the minimize/maximize animations and the shadow still work.
+The native caption is removed (WM_NCCALCSIZE) while the window keeps its native side and
+bottom frame, so resizing, snapping, the animations and the shadow stay native.
 WM_NCHITTEST tells Windows where the row drags the window and where the edges resize it.
 """
 
@@ -61,20 +61,15 @@ def install_title_bar(window, menu_bar: QMenuBar) -> None:
     window.centralWidget().setProperty(DRAG_PROPERTY, True)
     tabs.setProperty(DRAG_PROPERTY, True)
 
-    window.setWindowFlag(Qt.FramelessWindowHint, True)
     window._title_bar = _TitleBar(window, buttons["titleBarMaximize"])
 
 
 def hit_test(window, pos: QPoint) -> int:
-    """The WM_NCHITTEST answer for ``pos`` in window coordinates."""
-    if not (window.isMaximized() or window.isFullScreen()):
-        horizontal = HTLEFT if pos.x() < EDGE else HTRIGHT if pos.x() >= window.width() - EDGE else 0
-        if pos.y() < EDGE:
-            return {HTLEFT: HTTOPLEFT, HTRIGHT: HTTOPRIGHT}.get(horizontal, HTTOP)
-        if pos.y() >= window.height() - EDGE:
-            return {HTLEFT: HTBOTTOMLEFT, HTRIGHT: HTBOTTOMRIGHT}.get(horizontal, HTBOTTOM)
-        if horizontal:
-            return horizontal
+    """The WM_NCHITTEST answer for a client point; the native frame handles the other edges."""
+    if pos.y() < EDGE and not (window.isMaximized() or window.isFullScreen()):
+        if pos.x() < EDGE:
+            return HTTOPLEFT
+        return HTTOPRIGHT if pos.x() >= window.width() - EDGE else HTTOP
     return HTCAPTION if _is_drag_area(window, pos) else HTCLIENT
 
 
@@ -99,16 +94,24 @@ class _TitleBar(QObject):
         window.destroyed.connect(lambda: QApplication.instance().removeNativeEventFilter(self.native_filter))
 
     def eventFilter(self, watched, event):
-        # Qt recreates the native window (e.g. when the first GL viewport appears), dropping the styles.
+        # Qt recreates the native window (e.g. when the first GL viewport appears).
         if event.type() in (QEvent.WinIdChange, QEvent.Show):
             self.native_filter.hwnd = int(self.window.winId())
-            _restore_frame_styles(self.native_filter.hwnd)
+            SWP_FRAMECHANGED_ONLY = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # no size, move, z-order, activate
+            ctypes.windll.user32.SetWindowPos(self.native_filter.hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED_ONLY)
         elif event.type() == QEvent.WindowStateChange:
             self.maximize_button.setText(GLYPH_RESTORE if self.window.isMaximized() else GLYPH_MAXIMIZE)
         return False
 
 
 class _NativeFilter(QAbstractNativeEventFilter):
+    """Keeps the native left, right and bottom frame and removes only the caption.
+
+    A frameless window resizes badly (the content lags and smears behind a dragged edge,
+    worst with the GL-backed main window); with the native frame Windows resizes it as usual.
+    Qt 6.6+ reads the changed caption height back from the window and client rects.
+    """
+
     def __init__(self, window):
         super().__init__()
         self.window = window
@@ -121,28 +124,20 @@ class _NativeFilter(QAbstractNativeEventFilter):
         hwnd = self.hwnd
         if msg.message not in (WM_NCCALCSIZE, WM_NCHITTEST) or hwnd is None or (msg.hWnd or 0) != hwnd:
             return False, 0
+        user32 = ctypes.windll.user32
+        user32.DefWindowProcW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.DefWindowProcW.restype = wintypes.LPARAM
         if msg.message == WM_NCHITTEST:
+            native = user32.DefWindowProcW(hwnd, msg.message, msg.wParam, msg.lParam)
+            if native != HTCLIENT:
+                return True, native
             return True, hit_test(self.window, self.window.mapFromGlobal(QCursor.pos()))
-        if msg.wParam and ctypes.windll.user32.IsZoomed(hwnd):
-            # A maximized window overhangs the monitor by its frame; keep the client area on screen.
-            user32 = ctypes.windll.user32
+        rect = wintypes.RECT.from_address(msg.lParam)  # rgrc[0] when wParam is set, else the RECT itself
+        top = rect.top
+        result = user32.DefWindowProcW(hwnd, msg.message, msg.wParam, msg.lParam)
+        rect.top = top
+        if user32.IsZoomed(hwnd):
+            # A maximized window overhangs the monitor by its frame; keep the top row on screen.
             dpi = user32.GetDpiForWindow(hwnd)
-            frame = user32.GetSystemMetricsForDpi(32, dpi) + user32.GetSystemMetricsForDpi(92, dpi)
-            rect = wintypes.RECT.from_address(msg.lParam)
-            rect.left += frame
-            rect.top += frame
-            rect.right -= frame
-            rect.bottom -= frame
-        # WVR_REDRAW: without it Windows copies the old client pixels on resize and the content drifts.
-        return True, 0x0300 if msg.wParam else 0
-
-
-def _restore_frame_styles(hwnd: int) -> None:
-    user32 = ctypes.windll.user32
-    GWL_STYLE = -16
-    WS_FRAME = 0x00040000 | 0x00C00000 | 0x00020000 | 0x00010000 | 0x00080000  # thick frame, caption, min, max, system menu
-    user32.SetWindowLongW(hwnd, GWL_STYLE, user32.GetWindowLongW(hwnd, GWL_STYLE) | WS_FRAME)
-    margins = (ctypes.c_int * 4)(0, 0, 1, 0)  # a 1px DWM frame keeps the shadow
-    ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, margins)
-    SWP_FRAMECHANGED_ONLY = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # no size, move, z-order, activate
-    user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED_ONLY)
+            rect.top += user32.GetSystemMetricsForDpi(33, dpi) + user32.GetSystemMetricsForDpi(92, dpi)
+        return True, result
