@@ -80,3 +80,24 @@ def test_sound_cache_evicts_least_recent_but_keeps_what_the_schedule_needs():
     assert "a" in cache and "b" in cache and "d" in cache and cache.size == 3 * 4000
     cache.put("e", None)
     assert cache.get("e") is None and "e" in cache
+
+
+def test_position_is_what_is_heard_not_what_the_sink_consumed(qt_app):
+    from gui.editors.soundevent_editor.preview.controller import OUTPUT_ENGINE_LATENCY
+    from gui.editors.soundevent_editor.preview.mixer import BYTES_PER_FRAME
+
+    class Sink:
+        def processedUSecs(self):
+            return 2_000_000
+
+        def bufferSize(self):
+            return 48000 * BYTES_PER_FRAME * 15 // 100
+
+        def bytesFree(self):
+            return 48000 * BYTES_PER_FRAME * 5 // 100  # 100 ms still queued
+
+    controller = PreviewController(lambda: {})
+    controller._play_origin, controller._sink = 1.0, Sink()
+    assert controller._current_position() == pytest.approx(1.0 + 2.0 - 0.1 - OUTPUT_ENGINE_LATENCY)
+    controller._sink = None
+    controller.shutdown()

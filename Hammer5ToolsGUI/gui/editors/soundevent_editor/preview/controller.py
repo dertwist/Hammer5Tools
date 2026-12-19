@@ -131,6 +131,11 @@ def _nbytes(sound) -> int:
     return 0 if sound is None else sound.samples.nbytes
 
 
+# The Windows shared-mode audio engine holds about one 10 ms period after the sink's buffer
+# (measured on the output with loopback capture: 14 ms here); device and driver delay come on top.
+OUTPUT_ENGINE_LATENCY = 0.010
+
+
 class PreviewController(QObject):
     """One controller feeds both timeline views, the strip and the position window."""
 
@@ -462,7 +467,12 @@ class PreviewController(QObject):
         return self._device.levels(start, end)
 
     def _current_position(self) -> float:
-        return self._play_origin + (self._sink.processedUSecs() / 1e6 if self._sink else 0.0)
+        """Timeline time being heard: what the sink consumed, minus what still waits in its buffer and the mixer."""
+        if self._sink is None:
+            return self._play_origin
+        queued = (self._sink.bufferSize() - self._sink.bytesFree()) / (self._device.rate * BYTES_PER_FRAME)
+        heard = self._sink.processedUSecs() / 1e6 - queued - OUTPUT_ENGINE_LATENCY
+        return self._play_origin + max(heard, 0.0)
 
     def _on_tick(self) -> None:
         self.position = self._current_position()
