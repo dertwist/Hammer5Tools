@@ -66,6 +66,7 @@ from gui.forms.quick_create.main import QuickCreateDialog
 from gui.widgets import UnsavedFilesDialog, exception_handler
 from gui.shell.addon_selector import AddonSelector, PLACEHOLDERS as ADDON_PLACEHOLDERS
 from gui.shell.editors import EditorSlot, collect_unsaved, register_builders, teardown
+from gui.shell.menu_bar import build_menu_bar
 from gui.shell.quick_actions import QuickActions
 from gui.shell.tabs import insert_tab_after
 from gui.shell.tray import TrayIcon, set_docks_visible
@@ -161,6 +162,7 @@ class MainWindow(QMainWindow):
         self.addon_selector.resolve_saved_addon()
         self.setup_tabs()
         self.setup_buttons()
+        build_menu_bar(self)
         self.current_tab(False)
 
         self.setWindowTitle("Hammer 5 Tools")
@@ -506,14 +508,21 @@ class MainWindow(QMainWindow):
         menu.addAction("Open game folder", lambda: self.open_addons_folder("game"))
         self.ui.addon_actions_button.setMenu(menu)
 
+    def utility_actions(self):
+        """(label, callable) pairs shared by the Utilities button and the Tools menu."""
+        return (
+            ("SourcePorter", self._open_source_porter),
+            ("UnrealPorter", self._open_unreal_porter),
+            ("NavMesh Radar", self._open_navmesh_radar),
+            ("Video To Texture", self._open_video_to_texture),
+            ("Cleanup Content", lambda: CleanupDialog(self).show()),
+            ("Cleanup _vrad3 cache", lambda: cleanup_vrad3_cache(self)),
+        )
+
     def _build_utilities_menu(self):
         menu = AlternatingMenu(self)
-        menu.addAction("SourcePorter", self._open_source_porter)
-        menu.addAction("UnrealPorter", self._open_unreal_porter)
-        menu.addAction("NavMesh Radar", self._open_navmesh_radar)
-        menu.addAction("Video To Texture", self._open_video_to_texture)
-        menu.addAction("Cleanup Content", lambda: CleanupDialog(self).show())
-        menu.addAction("Cleanup _vrad3 cache", lambda: cleanup_vrad3_cache(self))
+        for label, slot in self.utility_actions():
+            menu.addAction(label, slot)
         self.ui.utilities_button.setMenu(menu)
 
     def _open_source_porter(self):

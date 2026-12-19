@@ -146,6 +146,9 @@ replacement with retained backups; batches have no rollback.
   diagnostics because shipped builds have no console.
 - Add a new editor by adding one `EditorSlot` to `MainWindow._editor_slots` and
   one build method. Do not add editor names to any other list.
+- The main menu bar (`gui/shell/menu_bar.py`) is fixed. Its Editor menu shows the
+  menus of the active tab's own visible `QMenuBar`, so an editor contributes
+  actions through its own menu bar. Main menu items carry no shortcuts.
 
 ### Background work
 
