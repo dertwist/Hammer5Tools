@@ -124,3 +124,23 @@ def test_convert_mp3_to_wav_and_multichannel_to_mp3(tmp_path, qt_app):
     assert mp3.endswith(".mp3")
     wav_back = audio_convert.convert_audio(mp3, "wav")
     assert wav_back.endswith(".wav")
+
+
+def test_converted_mp3_decodes_gaplessly_so_loops_stay_seamless(tmp_path, qt_app):
+    length = RATE * 2 + 123
+    t = np.arange(length) / RATE
+    loop = np.sin(2 * np.pi * (RATE / length * 50) * t) * 0.3  # whole cycles: the end runs straight into the start
+    source = tmp_path / "loop.wav"
+    with wave.open(str(source), "wb") as stream:
+        stream.setnchannels(2)
+        stream.setsampwidth(2)
+        stream.setframerate(RATE)
+        stream.writeframes(audio_convert.float_to_pcm16(np.stack([loop, loop], axis=1)))
+
+    decoded, rate = audio_convert.decode_to_float(audio_convert.convert_audio(str(source), "mp3"))
+
+    assert rate == RATE
+    assert len(decoded) == length
+    assert np.abs(decoded[2000:-2000, 0] - loop[2000:-2000]).max() < 0.02
+    seam = np.abs(np.diff(np.concatenate([decoded[-50:, 0], decoded[:50, 0]]))).max()
+    assert seam <= np.abs(np.diff(decoded[:, 0])).max() + 1e-3

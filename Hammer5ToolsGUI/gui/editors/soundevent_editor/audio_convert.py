@@ -141,6 +141,75 @@ def decode_to_float(src_path, timeout_ms=60_000):
         decoder.deleteLater()
 
 
+_BITRATES = {  # kbps by bitrate index, Layer III
+    1: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    2: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+ENCODER_DELAY = 576  # samples LAME puts in front of the audio
+
+
+def _frames(data):
+    """Yields (offset, size, header) for each Layer III frame of a headerless LAME stream."""
+    offset = 0
+    while offset + 4 <= len(data):
+        header = int.from_bytes(data[offset:offset + 4], "big")
+        version = (header >> 19) & 3
+        if header >> 21 != 0x7FF or version == 1 or (header >> 17) & 3 != 1:
+            raise ValueError(f"not an MPEG Layer III frame at byte {offset}")
+        bitrate = _BITRATES[1 if version == 3 else 2][(header >> 12) & 15] * 1000
+        rate = _RATES[version][(header >> 10) & 3]
+        size = (144 if version == 3 else 72) * bitrate // rate + ((header >> 9) & 1)
+        yield offset, size, header
+        offset += size
+
+
+def _crc16(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+
+def with_info_tag(mp3_data, sample_count):
+    """Prepends a LAME Info frame recording the encoder delay and padding, so decoders play the stream gaplessly.
+
+    Without it every decoder adds ~1100 samples of silence in front and up to a frame at the end, which breaks loops.
+    """
+    frames = list(_frames(mp3_data))
+    if not frames:
+        return mp3_data
+    first = frames[0][2]
+    version, mono = (first >> 19) & 3, (first >> 6) & 3 == 3
+    per_frame = 1152 if version == 3 else 576
+    # A bitrate whose frame always has room for the tag (>= 288 bytes at every rate of the version).
+    index = 9 if version == 3 else 10
+    header = (first & ~(0xF << 12) & ~(1 << 9) & ~(1 << 8)) | (index << 12) | (1 << 16)
+    size = (144 if version == 3 else 72) * _BITRATES[1 if version == 3 else 2][index] * 1000 // _RATES[version][(first >> 10) & 3]
+    side = (17 if mono else 32) if version == 3 else (9 if mono else 17)
+    padding = len(frames) * per_frame - ENCODER_DELAY - sample_count
+    constant = len({(h >> 12) & 15 for _, _, h in frames}) == 1
+    total = size + len(mp3_data)
+    toc = bytes(min(255, i * 256 // 100) for i in range(100))
+    tag = bytearray(size)
+    tag[:4] = header.to_bytes(4, "big")
+    at = 4 + side
+    body = (b"Info" if constant else b"Xing") + (15).to_bytes(4, "big") + len(frames).to_bytes(4, "big") \
+        + total.to_bytes(4, "big") + toc + (0).to_bytes(4, "big")
+    tag[at:at + len(body)] = body
+    at += len(body)
+    lame = bytearray(36)
+    lame[:9] = b"LAME3.100"
+    lame[21:24] = ((ENCODER_DELAY << 12) | max(padding, 0)).to_bytes(3, "big")
+    lame[28:32] = total.to_bytes(4, "big")
+    lame[32:34] = _crc16(mp3_data).to_bytes(2, "big")
+    tag[at:at + 36] = lame
+    tag[at + 34:at + 36] = _crc16(tag[:at + 34]).to_bytes(2, "big")
+    return bytes(tag) + mp3_data
+
+
 def convert_audio(src_path, dst_ext, overwrite=True):
     """Convert ``src_path`` to a sibling file with ``dst_ext`` ('wav' or 'mp3').
 
@@ -184,6 +253,7 @@ def convert_audio(src_path, dst_ext, overwrite=True):
             encoder.set_quality(2)
             mp3_data = encoder.encode(pcm_bytes)
             mp3_data += encoder.flush()
+            mp3_data = with_info_tag(mp3_data, len(samples))
             with open(tmp_path, "wb") as f:
                 f.write(mp3_data)
         os.replace(tmp_path, dst_path)
