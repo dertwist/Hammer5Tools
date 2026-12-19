@@ -482,7 +482,7 @@ class MainWindow(QMainWindow):
             b.setProperty("h5Component", "mainMenuToolButton")
         self.ui.utilities_button.setMinimumWidth(0)
 
-        h = 32
+        h = 24
         for w in (
             self.ui.my_twitter_button,
             self.ui.discord,
@@ -497,6 +497,8 @@ class MainWindow(QMainWindow):
             self.ui.mapbuilder,
         ):
             w.setFixedHeight(h)
+        for w in (self.ui.addon_actions_button, self.ui.mapbuilder):
+            w.setFixedWidth(h)  # icon-only buttons stay square
         self.ui.console_label.setText("Ready")
         self.addon_selector.update_launch_button_text()
 
