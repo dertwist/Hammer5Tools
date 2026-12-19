@@ -14,7 +14,6 @@ internal static unsafe class NavMeshRadarApi
 {
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>
     /// Generates a radar sub-map from a compact binary request, streaming stage progress as
     /// <c>"{fraction}|{stage}"</c> lines through <paramref name="progressCallback"/> (may be null).
@@ -29,7 +28,6 @@ internal static unsafe class NavMeshRadarApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Reports the radar sub-map path and whether the main map already references it.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_navmesh_radar_status_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int StatusJson(byte* request, int requestLength, byte** output, int* outputLength) =>
@@ -62,7 +60,6 @@ internal static unsafe class NavMeshRadarApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Generates a radar sub-map from a JSON request.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_navmesh_radar_generate_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int GenerateJson(byte* request, int requestLength, byte** output, int* outputLength) =>

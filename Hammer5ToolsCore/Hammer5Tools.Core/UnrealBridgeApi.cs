@@ -109,7 +109,7 @@ internal static unsafe class UnrealBridgeApi
     private static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
 
     private static JsonElement ParseRequest(byte* request, int requestLength) =>
-        JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+        JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
 
     /// <summary>Reads a single string property directly out of the raw request (info's only field).</summary>
     private static string RequireString(byte* request, int requestLength, string propertyName) =>

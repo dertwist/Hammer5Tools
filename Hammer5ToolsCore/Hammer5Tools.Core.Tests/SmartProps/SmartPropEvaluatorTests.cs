@@ -7,11 +7,9 @@ public sealed class SmartPropEvaluatorTests
     [Test]
     public async Task DeserializedTextPreservesNumericLookingStringsAsStrings()
     {
-        // The KV3 text parser types a value by content, not by the source grammar's quotes â€”
-        // a quoted "1" comes back exactly as typed (Int32) as an unquoted 1 would. Any KV3
-        // property whose value is semantically always a string (m_Expression, in particular â€”
-        // see SmartPropJsonConverter's guard on the way back) must not lose that distinction
-        // when this deserializer hands it to the GUI/Core as JSON.
+        // The KV3 text parser keeps the source grammar's quotes: a quoted "1" stays a string
+        // and an unquoted 1 is a number. m_Expression, which is always expression source
+        // text, must come back as a string either way.
         const string text = """
             <!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
             {
@@ -24,9 +22,7 @@ public sealed class SmartPropEvaluatorTests
 
         var json = SmartPropDocumentSerializer.DeserializeText(text);
 
-        // Plain properties keep the parser's own (content-based) typing â€” only m_Expression,
-        // which is always expression source text, is special-cased back to a string.
-        await Assert.That(json).Contains("\"a\":1");
+        await Assert.That(json).Contains("\"a\":\"1\"");
         await Assert.That(json).Contains("\"b\":\"hello\"");
         await Assert.That(json).Contains("\"c\":1");
         await Assert.That(json).Contains("\"m_Expression\":\"1\"");

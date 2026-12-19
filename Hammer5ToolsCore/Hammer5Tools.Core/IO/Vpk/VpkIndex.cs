@@ -1,4 +1,4 @@
-using SteamDatabase.ValvePak;
+using ValvePak;
 
 namespace Hammer5Tools.Core.IO.Vpk;
 

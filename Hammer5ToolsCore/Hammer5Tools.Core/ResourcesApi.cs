@@ -111,7 +111,7 @@ internal static unsafe class ResourcesApi
         NativeInterop.Invoke(output, outputLength, () =>
         {
             var suffixes = suffixesJsonLength > 0
-                ? JsonDocument.Parse(NativeInterop.ReadUtf8(suffixesJson, suffixesJsonLength)).RootElement
+                ? JsonElement.Parse(NativeInterop.ReadUtf8(suffixesJson, suffixesJsonLength))
                     .EnumerateArray().Select(element => element.GetString() ?? "").ToArray()
                 : [];
             var entries = GetVpk(handle).EnumerateEntries(suffixes);
@@ -136,7 +136,7 @@ internal static unsafe class ResourcesApi
     public static int CompiledModelReadJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             CompiledModelReader reader;
             lock (ModelReaderLock)
             {
@@ -158,7 +158,7 @@ internal static unsafe class ResourcesApi
     public static int CompiledModelMaterialGroupsJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             CompiledModelReader reader;
             lock (ModelReaderLock)
             {
@@ -184,7 +184,7 @@ internal static unsafe class ResourcesApi
     public static int CompiledMaterialReadJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             CompiledModelReader reader;
             lock (ModelReaderLock)
             {
@@ -219,7 +219,7 @@ internal static unsafe class ResourcesApi
     public static int CompiledTextureReadJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             CompiledModelReader reader;
             lock (ModelReaderLock)
             {
@@ -245,7 +245,7 @@ internal static unsafe class ResourcesApi
     public static int CompiledResourceReadJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             var vpkPath = Path.GetFullPath(root.GetProperty("vpkPath").GetString()!);
             var resourcePath = root.GetProperty("resourcePath").GetString()!;
             var soundEvents = GetBoolean(root, "soundEvents", false);

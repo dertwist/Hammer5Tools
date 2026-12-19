@@ -35,7 +35,6 @@ internal static unsafe class SourcePorterApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Request: {cs2Dir, addon}.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_source_porter_validate", CallConvs = [typeof(CallConvCdecl)])]
     public static int Validate(
@@ -57,7 +56,6 @@ internal static unsafe class SourcePorterApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Request: {cs2Dir, addon, importScriptsDir, assetPaths: [...], noCompileAssets}.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_source_porter_force_import", CallConvs = [typeof(CallConvCdecl)])]
     public static int ForceImport(
@@ -97,7 +95,6 @@ internal static unsafe class SourcePorterApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Request: {cs2Dir, addon}.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_source_porter_repair", CallConvs = [typeof(CallConvCdecl)])]
     public static int Repair(
@@ -144,7 +141,6 @@ internal static unsafe class SourcePorterApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>
     /// Request: {cs2Dir, sourceMap, addon, bspsrcLocation, threads, noBsp, noMerge,
     /// noDeps, noUnpack, compileMap, noCompileAssets, collapsePrefabs, repair,
@@ -313,7 +309,7 @@ internal static unsafe class SourcePorterApi
         Directory.Exists(cs2.ImportScriptsDir) ? cs2.ImportScriptsDir : Environment.CurrentDirectory;
 
     private static JsonElement ParseRequest(byte* request, int requestLength) =>
-        JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+        JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
 
     private static string RequireString(JsonElement root, string propertyName) =>
         root.GetProperty(propertyName).GetString()

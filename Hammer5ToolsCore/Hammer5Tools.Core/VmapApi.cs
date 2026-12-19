@@ -14,7 +14,6 @@ internal static unsafe class VmapApi
 {
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_read_import_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadValveMapImportJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
@@ -68,7 +67,6 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Reads an uncompiled VMAP into a compact binary scene projection.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_read_scene_binary", CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadValveMapSceneBinary(byte* request, int requestLength, byte** output, int* outputLength) =>
@@ -76,21 +74,16 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Rewrites VMAP asset references from a compact binary request.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_rewrite_references_binary", CallConvs = [typeof(CallConvCdecl)])]
     public static int RewriteVmapReferencesBinary(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.InvokeBinary(output, outputLength, () => RewriteVmapReferencesBinaryPayload(request, requestLength));
 
     // Datamodel.Datamodel's static constructor registers its built-in codecs via
-    // Activator.CreateInstance(Type), and Binary.Decode looks up the KeyValues2 source
-    // generator's per-project ElementFactory the same way — both via a reflection scan
-    // that NativeAOT trims away unless something declares them reachable. ElementFactory
-    // is generated into this project's own global namespace by the KeyValues2 package's
-    // analyzer; it exists even though nothing there subclasses Datamodel.Element.
+    // Activator.CreateInstance(Type), a reflection lookup NativeAOT trims away unless
+    // something declares the codec types reachable.
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Reads an uncompiled VMAP into the shared read-only projection.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_read_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadValveMapJson(byte* path, int pathLength, byte** output, int* outputLength) =>
@@ -106,7 +99,6 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Reads only the asset-reference list from an uncompiled VMAP, skipping the node/entity
     /// projection and thumbnail decoding that <see cref="ReadValveMapJson"/> does.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_read_asset_references_json", CallConvs = [typeof(CallConvCdecl)])]
@@ -134,13 +126,12 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Request: {path, renames: {old: new, ...}}.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_rewrite_references_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int RewriteVmapReferencesJson(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             var renames = new Dictionary<string, string>();
             foreach (var property in root.GetProperty("renames").EnumerateObject())
                 renames[property.Name] = property.Value.GetString() ?? "";
@@ -161,7 +152,6 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Writes typed Unreal placements to a VMAP. <paramref name="request"/> is the raw
     /// UnrealMapWriteRequest JSON (unchanged from the caller); <paramref name="outputPath"/> is separate.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_write_unreal_json", CallConvs = [typeof(CallConvCdecl)])]
@@ -196,7 +186,6 @@ internal static unsafe class VmapApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Reads an uncompiled VMAP into flattened, drawable scene geometry.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_read_scene_json", CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadValveMapSceneJson(byte* path, int pathLength, byte** output, int* outputLength) =>

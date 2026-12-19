@@ -625,14 +625,11 @@ public sealed partial class CompiledModelReader(string gameDirectory, string act
 
     private IEnumerable<Mesh> ReadMeshes(GameFileLoader loader, Model model)
     {
-        foreach (var entry in model.GetEmbeddedMeshesAndLoD())
-            if ((entry.Item4 & 1) != 0)
-                yield return entry.Item1;
-        foreach (var entry in model.GetReferenceMeshNamesAndLoD())
+        foreach (var entry in model.GetEmbeddedMeshesForLod(0))
+            yield return entry.Mesh;
+        foreach (var entry in model.GetReferenceMeshNamesForLod(0))
         {
-            if (entry.Item3 != 0 && (entry.Item3 & 1) == 0)
-                continue;
-            using (var resource = loader.LoadFileCompiled(entry.Item2))
+            using (var resource = loader.LoadFileCompiled(entry.MeshName))
             {
                 if (resource?.DataBlock is Mesh mesh)
                     yield return mesh;

@@ -23,13 +23,12 @@ internal static unsafe class VmapMergeApi
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.Binary", "Datamodel.NET")]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, "Datamodel.Codecs.KeyValues2", "Datamodel.NET")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ElementFactory))]
     /// <summary>Request: {oursPath, theirsPath, basePath?, allowUnrelated?}.</summary>
     [UnmanagedCallersOnly(EntryPoint = "h5t_vmap_merge_open", CallConvs = [typeof(CallConvCdecl)])]
     public static int Open(byte* request, int requestLength, byte** output, int* outputLength) =>
         NativeInterop.Invoke(output, outputLength, () =>
         {
-            var root = JsonDocument.Parse(NativeInterop.ReadUtf8(request, requestLength)).RootElement;
+            var root = JsonElement.Parse(NativeInterop.ReadUtf8(request, requestLength));
             var oursPath = RequireString(root, "oursPath");
             var theirsPath = RequireString(root, "theirsPath");
             var basePath = GetOptionalString(root, "basePath");

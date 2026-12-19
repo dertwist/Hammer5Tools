@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Hammer5Tools.Core</RootNamespace>
     <AssemblyName>Hammer5Tools.Core</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
@@ -123,9 +123,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ValveKeyValue" Version="0.70.0.499" />
-    <PackageReference Include="ValvePak" Version="5.0.2.177" />
-    <PackageReference Include="SkiaSharp" Version="4.151.1" />
+    <PackageReference Include="ValveKeyValue" Version="0.80.0.542" />
+    <PackageReference Include="ValvePak" Version="7.2.0.221" />
+    <PackageReference Include="SkiaSharp" Version="4.156.1" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <!-- Pins the transitive dependency (pulled in via CUE4Parse) past the DoS
          advisory GHSA-73j8-2gch-69rq, patched at 9.0.14/10.0.4. -->
@@ -135,17 +135,16 @@
     <PackageReference Include="Clipper2" Version="2.0.0" />
 
     <!-- Datamodel (DMX) reader/writer for the uncompiled VMAP graph. -->
-    <PackageReference Include="KeyValues2" Version="0.10.0" />
+    <PackageReference Include="KeyValues2" Version="2.0.0-rc3" />
 
     <!-- MP3 decoding for the sound event preview (MIT, used by ValveResourceFormat too). -->
     <PackageReference Include="NLayer" Version="3.0.1" />
   </ItemGroup>
 
   <ItemGroup>
-    <Reference Include="ValveResourceFormat">
-      <HintPath>..\external\ValveResourceFormat.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
+    <!-- Source 2 resource parsing, plus the OpenGL renderer behind the map viewer. -->
+    <PackageReference Include="ValveResourceFormat" Version="21.2.7894" />
+    <PackageReference Include="ValveResourceFormat.Renderer" Version="21.2.7894" />
   </ItemGroup>
 
   <!-- Unreal content extraction (Format/Unreal) — thin wrapper over CUE4Parse. -->

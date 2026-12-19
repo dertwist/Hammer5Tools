@@ -1,9 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Nodes;
-
+using Hammer5Tools.Core.Format.SmartProps.Evaluation;
 using ValveKeyValue;
-using ValveResourceFormat.ResourceTypes.SmartProps;
 
 namespace Hammer5Tools.Core.Format.SmartProps;
 
