@@ -68,6 +68,7 @@ from gui.shell.addon_selector import AddonSelector, PLACEHOLDERS as ADDON_PLACEH
 from gui.shell.editors import EditorSlot, collect_unsaved, register_builders, teardown
 from gui.shell.menu_bar import build_menu_bar
 from gui.shell.title_bar import install_title_bar
+from gui.shell.tab_scroll import scroll_tabs_on_wheel
 from gui.shell.quick_actions import QuickActions
 from gui.shell.tabs import insert_tab_after
 from gui.shell.tray import TrayIcon, set_docks_visible
@@ -167,6 +168,7 @@ class MainWindow(QMainWindow):
             install_title_bar(self, build_menu_bar(self))
         else:
             self.setMenuBar(build_menu_bar(self))
+        scroll_tabs_on_wheel(self.ui.MainWindowTools_tabs.tabBar())
         self.current_tab(False)
 
         self.setWindowTitle("Hammer 5 Tools")

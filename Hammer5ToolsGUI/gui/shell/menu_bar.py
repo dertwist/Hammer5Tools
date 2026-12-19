@@ -1,4 +1,4 @@
-"""The main window's menu bar: File, Edit, View, Editor, Tools, Editors and Help.
+"""The main window's menu bar: File, Edit, Editor, Tools and Help.
 
 The bar is fixed; only Editor follows the active tab. Editors keep building their
 own menu bars, which are hidden here; Editor borrows those menus instead of copying
@@ -48,11 +48,6 @@ def build_menu_bar(window) -> QMenuBar:
     edit_menu.addAction("Settings...", window.open_preferences_dialog)
     edit_menu.aboutToShow.connect(lambda: _refresh_undo(window, undo, redo))
 
-    view_menu = bar.addMenu("&View")
-    full_screen = view_menu.addAction("Full screen")
-    full_screen.setCheckable(True)
-    full_screen.toggled.connect(lambda on: window.showFullScreen() if on else window.showNormal())
-    view_menu.aboutToShow.connect(lambda: full_screen.setChecked(window.isFullScreen()))
 
     editor_menu = bar.addMenu("E&ditor")
 
@@ -79,8 +74,6 @@ def build_menu_bar(window) -> QMenuBar:
         else:
             tools_menu.addAction(label, slot)
 
-    editors_menu = bar.addMenu("Edito&rs")
-    editors_menu.aboutToShow.connect(lambda: fill_editors_menu(editors_menu, window.ui.MainWindowTools_tabs))
 
     help_menu = bar.addMenu("&Help")
     help_menu.addAction("Check for updates...", window.trigger_update_check)
@@ -137,16 +130,6 @@ def tab_menu_bars(page: QWidget | None) -> list[QMenuBar]:
     if page is None:
         return []
     return [bar for bar in page.findChildren(QMenuBar) if bar.window() is page.window()]
-
-
-def fill_editors_menu(menu: QMenu, tabs) -> None:
-    """One item per tab, in tab order; the active tab is checked."""
-    menu.clear()
-    for index in range(tabs.count()):
-        action = menu.addAction(tabs.tabIcon(index), tabs.tabText(index))
-        action.setCheckable(True)
-        action.setChecked(index == tabs.currentIndex())
-        action.triggered.connect(lambda _=False, i=index: tabs.setCurrentIndex(i))
 
 
 def open_file(window) -> None:

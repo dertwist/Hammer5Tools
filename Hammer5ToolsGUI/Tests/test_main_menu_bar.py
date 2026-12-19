@@ -1,4 +1,4 @@
-"""The main window menu bar: Editor borrows the active tab's menus, Editors lists tabs."""
+"""The main window menu bar: Editor borrows the active tab's menus."""
 
 import sys
 from types import SimpleNamespace
@@ -54,19 +54,6 @@ def test_editor_menu_says_so_when_the_tab_has_no_menus():
     menu_bar.fill_editor_menu(editor_menu, QWidget())
 
     assert [(a.text(), a.isEnabled()) for a in editor_menu.actions()] == [("No actions for this editor", False)]
-
-
-def test_editors_menu_lists_tabs_and_switches_to_the_chosen_one():
-    tabs = QTabWidget()
-    for label in ("SmartProp Editor", "SoundEvent Editor"):
-        tabs.addTab(QWidget(), label)
-    editors_menu = QMenu()
-
-    menu_bar.fill_editors_menu(editors_menu, tabs)
-    editors_menu.actions()[1].trigger()
-
-    assert [a.text() for a in editors_menu.actions()] == ["SmartProp Editor", "SoundEvent Editor"]
-    assert tabs.currentIndex() == 1
 
 
 def test_open_path_routes_by_extension_and_rejects_unknown_types():

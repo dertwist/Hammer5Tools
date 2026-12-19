@@ -133,7 +133,8 @@ class _NativeFilter(QAbstractNativeEventFilter):
             rect.top += frame
             rect.right -= frame
             rect.bottom -= frame
-        return True, 0
+        # WVR_REDRAW: without it Windows copies the old client pixels on resize and the content drifts.
+        return True, 0x0300 if msg.wParam else 0
 
 
 def _restore_frame_styles(hwnd: int) -> None:

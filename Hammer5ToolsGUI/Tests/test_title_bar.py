@@ -53,3 +53,29 @@ def test_maximized_window_has_no_resize_edges(qapp):
 
     assert title_bar.hit_test(window, QPoint(1, 150)) == title_bar.HTCLIENT
     window.close()
+
+
+def test_wheel_scrolls_the_tab_row_without_switching_tabs(qapp):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QToolButton
+
+    from gui.shell.tab_scroll import scroll_tabs_on_wheel
+
+    tabs = QTabWidget()
+    for index in range(30):
+        tabs.addTab(QWidget(), f"Editor tab {index}")
+    tabs.resize(300, 100)
+    tabs.show()
+    qapp.processEvents()
+    bar = tabs.tabBar()
+    scroll_tabs_on_wheel(bar)
+    left = bar.findChild(QToolButton, "ScrollLeftButton")
+    assert not left.isEnabled()
+
+    wheel = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(bar, wheel)
+
+    assert tabs.currentIndex() == 0
+    assert left.isEnabled()  # the row moved right
+    tabs.close()
