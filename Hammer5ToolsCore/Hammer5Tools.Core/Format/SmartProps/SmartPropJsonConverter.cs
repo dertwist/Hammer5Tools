@@ -65,40 +65,40 @@ internal static class SmartPropJsonConverter
             case null:
                 return KVObject.Null();
             case JsonObject obj:
-            {
-                var result = KVObject.Collection(obj.Count);
-                foreach (var (name, child) in obj)
                 {
-                    if (name == "m_Expression" && child is JsonValue number && number.GetValueKind() == JsonValueKind.Number)
-                        result[name] = new KVObject(number.ToJsonString());  // see ConvertObject
-                    else if (shifting && name == "m_nElementID" && child is JsonValue id && id.TryGetValue<int>(out var elementId))
-                        result[name] = new KVObject((int)(elementId + shift));
-                    else
-                        result[name] = ConvertNode(child, shiftRoot, shift, shifting);
+                    var result = KVObject.Collection(obj.Count);
+                    foreach (var (name, child) in obj)
+                    {
+                        if (name == "m_Expression" && child is JsonValue number && number.GetValueKind() == JsonValueKind.Number)
+                            result[name] = new KVObject(number.ToJsonString());  // see ConvertObject
+                        else if (shifting && name == "m_nElementID" && child is JsonValue id && id.TryGetValue<int>(out var elementId))
+                            result[name] = new KVObject((int)(elementId + shift));
+                        else
+                            result[name] = ConvertNode(child, shiftRoot, shift, shifting);
+                    }
+                    return result;
                 }
-                return result;
-            }
             case JsonArray array:
-            {
-                var result = KVObject.Array(array.Count);
-                foreach (var item in array)
-                    result.Add(ConvertNode(item, shiftRoot, shift, shifting));
-                return result;
-            }
-            default:
-            {
-                var value = (JsonValue)node;
-                return value.GetValueKind() switch
                 {
-                    JsonValueKind.String => new KVObject(value.GetValue<string>()),
-                    JsonValueKind.Number when TryReadInt(value, out var integer) => new KVObject(integer),
-                    JsonValueKind.Number => new KVObject(ReadFloat(value)),
-                    JsonValueKind.True => new KVObject(true),
-                    JsonValueKind.False => new KVObject(false),
-                    JsonValueKind.Null => KVObject.Null(),
-                    _ => new KVObject(string.Empty),
-                };
-            }
+                    var result = KVObject.Array(array.Count);
+                    foreach (var item in array)
+                        result.Add(ConvertNode(item, shiftRoot, shift, shifting));
+                    return result;
+                }
+            default:
+                {
+                    var value = (JsonValue)node;
+                    return value.GetValueKind() switch
+                    {
+                        JsonValueKind.String => new KVObject(value.GetValue<string>()),
+                        JsonValueKind.Number when TryReadInt(value, out var integer) => new KVObject(integer),
+                        JsonValueKind.Number => new KVObject(ReadFloat(value)),
+                        JsonValueKind.True => new KVObject(true),
+                        JsonValueKind.False => new KVObject(false),
+                        JsonValueKind.Null => KVObject.Null(),
+                        _ => new KVObject(string.Empty),
+                    };
+                }
         }
     }
 
