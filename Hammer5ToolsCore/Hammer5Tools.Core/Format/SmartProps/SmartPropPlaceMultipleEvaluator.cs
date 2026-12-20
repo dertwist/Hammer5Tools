@@ -42,6 +42,7 @@ internal static class SmartPropPlaceMultipleEvaluator
         var resolver = nestedDocuments is null ? null : SmartPropWidgetEvaluator.CreateNestedResolver(nestedDocuments);
         var context = SmartPropWidgetEvaluator.CreateContext(root);
         var corrected = models.ToList();
+        var converted = SmartPropJsonConverter.Convert(root);
 
         foreach (var element in elements.OrderByDescending(element => element.Depth))
         {
@@ -58,16 +59,9 @@ internal static class SmartPropPlaceMultipleEvaluator
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
 
-                if (root.DeepClone() is not JsonObject clone)
-                    continue;
-                if (SmartPropWidgetEvaluator.FindObject(clone, element.Path) is not { } cloneElement)
-                    continue;
-
                 var delta = instance * SmartPropWidgetEvaluator.ElementIdStride;
-                BumpElementIds(cloneElement, delta);
-
                 var evaluated = SmartPropEvaluation.Evaluate(
-                    SmartPropJsonConverter.Convert(clone.ToJsonString()),
+                    SmartPropJsonConverter.ConvertShifted(root, converted, element.Node, delta),
                     resolver,
                     options.MaximumDepth);
 
@@ -96,25 +90,5 @@ internal static class SmartPropPlaceMultipleEvaluator
 
         // Bound generated model count for a single placement widget.
         return Math.Clamp(count, 1, 4096);
-    }
-
-    private static void BumpElementIds(JsonObject node, long delta)
-    {
-        if (node["m_nElementID"] is JsonValue value && value.TryGetValue<int>(out var id))
-            node["m_nElementID"] = (int)(id + delta);
-
-        foreach (var property in node)
-        {
-            if (property.Value is JsonObject child)
-                BumpElementIds(child, delta);
-            else if (property.Value is JsonArray array)
-            {
-                foreach (var item in array)
-                {
-                    if (item is JsonObject itemObject)
-                        BumpElementIds(itemObject, delta);
-                }
-            }
-        }
     }
 }

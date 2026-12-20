@@ -58,7 +58,7 @@ internal static class SmartPropWidgetEvaluator
 
             Instrument(element, probe.ModifierIndex);
             var evaluated = SmartPropEvaluation.Evaluate(
-                SmartPropJsonConverter.Convert(instrumentedRoot.ToJsonString()),
+                SmartPropJsonConverter.Convert(instrumentedRoot),
                 instrumentedNested is null
                     ? null
                     : CreateNestedResolver(instrumentedNested),
@@ -342,7 +342,7 @@ internal static class SmartPropWidgetEvaluator
 
         var resolver = nestedDocuments is null ? null : CreateNestedResolver(nestedDocuments);
         var evaluated = SmartPropEvaluation.Evaluate(
-            SmartPropJsonConverter.Convert(clone.ToJsonString()),
+            SmartPropJsonConverter.Convert(clone),
             resolver,
             options.MaximumDepth);
 
@@ -375,7 +375,7 @@ internal static class SmartPropWidgetEvaluator
             if (document.Value is not null)
             {
                 converted[NormalizeResourcePath(document.Key)] =
-                    SmartPropJsonConverter.Convert(document.Value.ToJsonString());
+                    SmartPropJsonConverter.Convert(document.Value);
             }
         }
         return path => converted.GetValueOrDefault(NormalizeResourcePath(path));
