@@ -192,10 +192,23 @@ def find_counter_strike_path(library_folders: List[str]) -> Optional[str]:
     return None
 
 
+_found_cs2_path: Optional[str] = None
+
+
 def get_counter_strike_path_from_registry() -> Optional[str]:
+    """The Counter-Strike installation path, looked up once per session.
+
+    The lookup reads the registry and every Steam library (a few ms); callers such as
+    folder scans ask for it thousands of times. Only a found path is kept, so a CS2
+    installed while the app runs is still picked up.
     """
-    Main function to get the Counter-Strike installation path.
-    """
+    global _found_cs2_path
+    if _found_cs2_path is None:
+        _found_cs2_path = _lookup_counter_strike_path()
+    return _found_cs2_path
+
+
+def _lookup_counter_strike_path() -> Optional[str]:
     # 1. Direct registry check for Steam App 730 InstallLocation
     if winreg is not None:
         for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
