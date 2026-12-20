@@ -20,6 +20,18 @@ from dataclasses import dataclass, field
 
 from gui.editors.smartprop_editor.objects import variable_prefix, variable_class_aliases
 
+try:
+    import orjson
+
+    def _copy(value):
+        """Deep copy of JSON-safe data; several times faster than deepcopy for documents."""
+        try:
+            return orjson.loads(orjson.dumps(value))
+        except (TypeError, orjson.JSONEncodeError):
+            return deepcopy(value)
+except ImportError:  # pragma: no cover
+    _copy = deepcopy
+
 log = logging.getLogger(__name__)
 
 # Hammer5Tools writes category separators as ordinary variables with a marker
@@ -48,16 +60,20 @@ class SmartPropNode:
 
     @classmethod
     def from_mapping(cls, value: Mapping) -> "SmartPropNode":
-        data = deepcopy(dict(value))
+        return cls._adopt(_copy(dict(value)))
+
+    @classmethod
+    def _adopt(cls, data: dict) -> "SmartPropNode":
+        """Build from a mapping this node may own; copying per level made building quadratic."""
         child_values = data.pop("m_Children", []) or []
-        return cls(data=data, children=[cls.from_mapping(child) for child in child_values])
+        return cls(data=data, children=[cls._adopt(child) for child in child_values])
 
     @property
     def element_id(self):
         return self.data.get("m_nElementID")
 
     def to_mapping(self) -> dict:
-        value = deepcopy(self.data)
+        value = _copy(self.data)
         if self.children or "m_Children" in self.data:
             value["m_Children"] = [child.to_mapping() for child in self.children]
         return value
@@ -90,13 +106,13 @@ class SmartPropDocumentState:
     def from_mapping(cls, document: Mapping) -> "SmartPropDocumentState":
         if not isinstance(document, Mapping):
             raise TypeError("A SmartProp document must be a mapping")
-        root = deepcopy(dict(document))
+        root = _copy(dict(document))
         children = root.pop("m_Children", []) or []
         variables = root.pop("m_Variables", []) or []
         choices = root.pop("m_Choices", []) or []
         return cls(
             metadata=root,
-            hierarchy=[SmartPropNode.from_mapping(child) for child in children],
+            hierarchy=[SmartPropNode._adopt(child) for child in children],
             variables=variables,
             choices=choices,
         )
@@ -114,12 +130,12 @@ class SmartPropDocumentState:
 
     def to_mapping(self) -> dict:
         """Return an independent mapping suitable for CoreBridge serialization."""
-        document = deepcopy(self.metadata)
+        document = _copy(self.metadata)
         document["m_Children"] = self.children
         if self.variables:
-            document["m_Variables"] = deepcopy(self.variables)
+            document["m_Variables"] = _copy(self.variables)
         if self.choices:
-            document["m_Choices"] = deepcopy(self.choices)
+            document["m_Choices"] = _copy(self.choices)
         return document
 
 
