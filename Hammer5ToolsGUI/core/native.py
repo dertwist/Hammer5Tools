@@ -303,21 +303,15 @@ class SmartPropNativeClient:
 
     def read_compiled_model(self, request: dict) -> dict:
         """Reads a compiled model. Returns {"value": {...} | None, "diagnostics": [...]}."""
-        return json.loads(self._invoke(
-            self._library.h5t_compiled_model_read_json, *self._buffer_arguments(self._json_bytes(request)),
-        ))
+        return self._read_with_blobs(self._library.h5t_compiled_model_read_json, request)
 
     def read_compiled_material(self, request: dict) -> dict:
         """Reads one compiled material. Returns {"value": {...} | None, "diagnostics": [...]}."""
-        return json.loads(self._invoke(
-            self._library.h5t_compiled_material_read_json, *self._buffer_arguments(self._json_bytes(request)),
-        ))
+        return self._read_with_blobs(self._library.h5t_compiled_material_read_json, request)
 
     def read_compiled_texture(self, request: dict) -> dict:
         """Reads one compiled texture. Returns {"value": {...} | None, "diagnostics": [...]}."""
-        return json.loads(self._invoke(
-            self._library.h5t_compiled_texture_read_json, *self._buffer_arguments(self._json_bytes(request)),
-        ))
+        return self._read_with_blobs(self._library.h5t_compiled_texture_read_json, request)
 
     def read_compiled_model_material_groups(self, request: dict) -> list[str]:
         """Reads the material group names of a compiled model."""
@@ -701,6 +695,30 @@ class SmartPropNativeClient:
         self._library.h5t_vmap_merge_write.restype = ctypes.c_int
         self._library.h5t_vmap_merge_close.argtypes = [ctypes.c_longlong]
         self._library.h5t_vmap_merge_close.restype = None
+
+    _BLOB_FIELDS = frozenset(("verticesBytes", "normalsBytes", "uvsBytes", "indicesBytes", "rgba"))
+
+    def _read_with_blobs(self, function, request: dict) -> dict:
+        """Mesh and texture reads: Core sends [int32 JSON length][JSON][raw bytes] and the byte
+        fields as [offset, length] into the raw bytes; they come back as zero-copy memoryviews."""
+        payload = self._invoke_binary(function, *self._buffer_arguments(self._json_bytes({**request, "rawBlobs": True})))
+        length = int.from_bytes(payload[:4], "little")
+        document = json.loads(payload[4:4 + length])
+        view, base = memoryview(payload), 4 + length
+
+        def resolve(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key in self._BLOB_FIELDS and isinstance(value, list):
+                        node[key] = view[base + value[0]:base + value[0] + value[1]]
+                    else:
+                        resolve(value)
+            elif isinstance(node, list):
+                for item in node:
+                    resolve(item)
+
+        resolve(document)
+        return document
 
     def _invoke(self, function, *arguments) -> str:
         status, payload = self._invoke_raw(function, *arguments)

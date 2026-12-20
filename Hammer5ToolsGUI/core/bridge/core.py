@@ -10,6 +10,11 @@ from dataclasses import dataclass
 from typing import Optional
 
 
+
+def _raw_bytes(value):
+    """A byte field from Core: a buffer from the raw-blob envelope, or base64 text."""
+    return base64.b64decode(value) if isinstance(value, str) else value
+
 class CoreBridgeError(RuntimeError):
     """Raised when the Hammer5Tools Core contract cannot be loaded or invoked."""
 
@@ -808,10 +813,10 @@ class CoreBridge:
         diagnostics = tuple(f"{item['code']}: {item['message']}" for item in result["diagnostics"])
         if "verticesBytes" in model:
             import numpy as np
-            vertices = np.frombuffer(base64.b64decode(model["verticesBytes"]), dtype=np.float32)
-            normals = np.frombuffer(base64.b64decode(model["normalsBytes"]), dtype=np.float32)
-            uvs = np.frombuffer(base64.b64decode(model["uvsBytes"]), dtype=np.float32)
-            indices = np.frombuffer(base64.b64decode(model["indicesBytes"]), dtype=np.uint32)
+            vertices = np.frombuffer(_raw_bytes(model["verticesBytes"]), dtype=np.float32)
+            normals = np.frombuffer(_raw_bytes(model["normalsBytes"]), dtype=np.float32)
+            uvs = np.frombuffer(_raw_bytes(model["uvsBytes"]), dtype=np.float32)
+            indices = np.frombuffer(_raw_bytes(model["indicesBytes"]), dtype=np.uint32)
         else:
             vertices = tuple(model.get("vertices", ()))
             normals = tuple(model.get("normals", ()))
@@ -901,7 +906,7 @@ class CoreBridge:
     def _compiled_texture(texture: Mapping | None) -> CompiledTextureData | None:
         if texture is None:
             return None
-        return CompiledTextureData(texture["width"], texture["height"], base64.b64decode(texture["rgba"]))
+        return CompiledTextureData(texture["width"], texture["height"], bytes(_raw_bytes(texture["rgba"])))
 
     @staticmethod
     def _convert_smartprop_model(model) -> SmartPropModel:

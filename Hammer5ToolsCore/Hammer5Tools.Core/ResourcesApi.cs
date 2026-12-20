@@ -150,7 +150,7 @@ internal static unsafe class ResourcesApi
                 GetInt32(root, "skin", 0),
                 GetBoolean(root, "collisionFallback", false),
                 GetBoolean(root, "geometryOnly", false));
-            return WriteCompiledModelResult(result);
+            return WriteCompiledModelResult(result, RawBlobs(root));
         });
 
     /// <summary>Request: {gameDirectory, activeAddon, resourcePath, contextAddon?}.</summary>
@@ -196,13 +196,14 @@ internal static unsafe class ResourcesApi
                 GetInt32(root, "maximumTextureDimension", 1024),
                 GetBoolean(root, "baseColorOnly", true));
 
+            var blobs = RawBlobs(root);
             var buffer = new ArrayBufferWriter<byte>();
             using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
             if (result.IsSuccess && result.Value is { } material)
             {
                 writer.WritePropertyName("value");
-                WriteCompiledMaterial(writer, material);
+                WriteCompiledMaterial(writer, material, blobs);
             }
             else
             {
@@ -211,7 +212,7 @@ internal static unsafe class ResourcesApi
             WriteDiagnostics(writer, result.Diagnostics);
             writer.WriteEndObject();
             writer.Flush();
-            return buffer.WrittenSpan.ToArray();
+            return Envelope(buffer, blobs);
         });
 
     /// <summary>Request: {gameDirectory, activeAddon, resourcePath, contextAddon?, maximumTextureDimension?}.</summary>
@@ -230,14 +231,15 @@ internal static unsafe class ResourcesApi
                 GetOptionalString(root, "contextAddon"),
                 GetInt32(root, "maximumTextureDimension", 1024));
 
+            var blobs = RawBlobs(root);
             var buffer = new ArrayBufferWriter<byte>();
             using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
-            WriteOptionalTexture(writer, "value", result.IsSuccess ? result.Value : null);
+            WriteOptionalTexture(writer, "value", result.IsSuccess ? result.Value : null, blobs);
             WriteDiagnostics(writer, result.Diagnostics);
             writer.WriteEndObject();
             writer.Flush();
-            return buffer.WrittenSpan.ToArray();
+            return Envelope(buffer, blobs);
         });
 
     /// <summary>Request: {vpkPath, resourcePath, soundEvents?}. Reuses a cached mounted VpkIndex per vpkPath.</summary>
@@ -295,7 +297,7 @@ internal static unsafe class ResourcesApi
         return currentModelReader;
     }
 
-    private static byte[] WriteCompiledModelResult(Hammer5Tools.Core.CoreResult<CompiledModel> result)
+    private static byte[] WriteCompiledModelResult(Hammer5Tools.Core.CoreResult<CompiledModel> result, ArrayBufferWriter<byte>? blobs)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
@@ -303,7 +305,7 @@ internal static unsafe class ResourcesApi
         if (result.IsSuccess && result.Value is { } model)
         {
             writer.WritePropertyName("value");
-            WriteCompiledModel(writer, model);
+            WriteCompiledModel(writer, model, blobs);
         }
         else
         {
@@ -312,17 +314,17 @@ internal static unsafe class ResourcesApi
         WriteDiagnostics(writer, result.Diagnostics);
         writer.WriteEndObject();
         writer.Flush();
-        return buffer.WrittenSpan.ToArray();
+        return Envelope(buffer, blobs);
     }
 
-    private static void WriteCompiledModel(Utf8JsonWriter writer, CompiledModel model)
+    private static void WriteCompiledModel(Utf8JsonWriter writer, CompiledModel model, ArrayBufferWriter<byte>? blobs)
     {
         writer.WriteStartObject();
         writer.WriteString("geometrySource", model.GeometrySource);
-        writer.WriteBase64String("verticesBytes", MemoryMarshal.AsBytes(model.Vertices.AsSpan()));
-        writer.WriteBase64String("normalsBytes", MemoryMarshal.AsBytes(model.Normals.AsSpan()));
-        writer.WriteBase64String("uvsBytes", MemoryMarshal.AsBytes(model.Uvs.AsSpan()));
-        writer.WriteBase64String("indicesBytes", MemoryMarshal.AsBytes(model.Indices.AsSpan()));
+        WriteBytes(writer, "verticesBytes", MemoryMarshal.AsBytes(model.Vertices.AsSpan()), blobs);
+        WriteBytes(writer, "normalsBytes", MemoryMarshal.AsBytes(model.Normals.AsSpan()), blobs);
+        WriteBytes(writer, "uvsBytes", MemoryMarshal.AsBytes(model.Uvs.AsSpan()), blobs);
+        WriteBytes(writer, "indicesBytes", MemoryMarshal.AsBytes(model.Indices.AsSpan()), blobs);
         writer.WritePropertyName("boundsMinimum");
         WriteVector3(writer, model.BoundsMinimum);
         writer.WritePropertyName("boundsMaximum");
@@ -343,7 +345,7 @@ internal static unsafe class ResourcesApi
 
         writer.WriteStartArray("materials");
         foreach (var material in orderedMaterials)
-            WriteCompiledMaterial(writer, material);
+            WriteCompiledMaterial(writer, material, blobs);
         writer.WriteEndArray();
 
         writer.WriteStartArray("submeshes");
@@ -359,15 +361,15 @@ internal static unsafe class ResourcesApi
         writer.WriteEndObject();
     }
 
-    private static void WriteCompiledMaterial(Utf8JsonWriter writer, CompiledMaterial material)
+    private static void WriteCompiledMaterial(Utf8JsonWriter writer, CompiledMaterial material, ArrayBufferWriter<byte>? blobs)
     {
         writer.WriteStartObject();
         writer.WriteString("name", material.Name);
-        WriteOptionalTexture(writer, "baseColor", material.BaseColor);
-        WriteOptionalTexture(writer, "normal", material.Normal);
-        WriteOptionalTexture(writer, "metallicRoughness", material.MetallicRoughness);
-        WriteOptionalTexture(writer, "ambientOcclusion", material.AmbientOcclusion);
-        WriteOptionalTexture(writer, "emissive", material.Emissive);
+        WriteOptionalTexture(writer, "baseColor", material.BaseColor, blobs);
+        WriteOptionalTexture(writer, "normal", material.Normal, blobs);
+        WriteOptionalTexture(writer, "metallicRoughness", material.MetallicRoughness, blobs);
+        WriteOptionalTexture(writer, "ambientOcclusion", material.AmbientOcclusion, blobs);
+        WriteOptionalTexture(writer, "emissive", material.Emissive, blobs);
         writer.WritePropertyName("baseColorFactor");
         WriteVector4(writer, material.BaseColorFactor);
         writer.WriteNumber("metallicFactor", material.MetallicFactor);
@@ -390,7 +392,7 @@ internal static unsafe class ResourcesApi
         writer.WriteEndObject();
     }
 
-    private static void WriteOptionalTexture(Utf8JsonWriter writer, string name, CompiledTexture? texture)
+    private static void WriteOptionalTexture(Utf8JsonWriter writer, string name, CompiledTexture? texture, ArrayBufferWriter<byte>? blobs)
     {
         if (texture is null)
         {
@@ -400,8 +402,38 @@ internal static unsafe class ResourcesApi
         writer.WriteStartObject(name);
         writer.WriteNumber("width", texture.Width);
         writer.WriteNumber("height", texture.Height);
-        writer.WriteBase64String("rgba", texture.Rgba.AsSpan());
+        WriteBytes(writer, "rgba", texture.Rgba.AsSpan(), blobs);
         writer.WriteEndObject();
+    }
+
+    // Requests with "rawBlobs": true get [int32 JSON length][JSON][raw bytes], and byte fields
+    // become [offset, length] into the raw bytes: no base64 for meshes and textures.
+    private static ArrayBufferWriter<byte>? RawBlobs(JsonElement request)
+        => GetBoolean(request, "rawBlobs", false) ? new ArrayBufferWriter<byte>() : null;
+
+    private static void WriteBytes(Utf8JsonWriter writer, string name, ReadOnlySpan<byte> data, ArrayBufferWriter<byte>? blobs)
+    {
+        if (blobs is null)
+        {
+            writer.WriteBase64String(name, data);
+            return;
+        }
+        writer.WriteStartArray(name);
+        writer.WriteNumberValue(blobs.WrittenCount);
+        writer.WriteNumberValue(data.Length);
+        writer.WriteEndArray();
+        blobs.Write(data);
+    }
+
+    private static byte[] Envelope(ArrayBufferWriter<byte> json, ArrayBufferWriter<byte>? blobs)
+    {
+        if (blobs is null)
+            return json.WrittenSpan.ToArray();
+        var output = new byte[4 + json.WrittenCount + blobs.WrittenCount];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(output, json.WrittenCount);
+        json.WrittenSpan.CopyTo(output.AsSpan(4));
+        blobs.WrittenSpan.CopyTo(output.AsSpan(4 + json.WrittenCount));
+        return output;
     }
 
     private static void WriteVector2(Utf8JsonWriter writer, System.Numerics.Vector2 vector)
