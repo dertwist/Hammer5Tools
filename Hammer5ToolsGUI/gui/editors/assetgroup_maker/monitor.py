@@ -1,5 +1,6 @@
 import os
 import json
+import threading
 from pathlib import Path
 from typing import Optional, Dict, Tuple, List
 
@@ -288,6 +289,12 @@ class MonitoringFileWatcher(QListWidget):
         self.process_threads: Dict[str, StartProcess] = {}
         self.watched_directories: set = set()
         self._global_watch_enabled: bool = True
+        self._scan_thread: Optional[threading.Thread] = None
+        self._scan_box: list = []
+        self._scan_poll = QTimer(self)
+        self._scan_poll.setInterval(30)
+        self._scan_poll.timeout.connect(self._poll_scan)
+        self._rescan_pending = False
 
         # Debounce timer for update delays (500ms)
         self.debounce_timer = QTimer(self)
@@ -361,11 +368,20 @@ class MonitoringFileWatcher(QListWidget):
         Allowed folders are retrieved from configuration 'AssetGroupMaker/monitor_folders'.
         Only files whose relative path (from the add-on directory) contains one of the allowed folder names are accepted.
         """
+        return self._allowed_check()(file_path)
+
+    def _allowed_check(self):
+        """is_file_in_allowed_folder with the settings read once, for scans over thousands of folders."""
         allowed = get_settings_value('AssetGroupMaker', 'monitor_folders') or "models, materials, smartprops"
         allowed_set = {x.strip().lower() for x in allowed.split(',') if x.strip()}
         addon_dir = get_addon_dir()
         if not addon_dir:
-            return False
+            return lambda file_path: False
+        in_allowed = MonitoringFileWatcher._in_allowed  # no reference to self: the scan thread holds this
+        return lambda file_path: in_allowed(file_path, addon_dir, allowed_set)
+
+    @staticmethod
+    def _in_allowed(file_path, addon_dir, allowed_set) -> bool:
         try:
             relative_path = os.path.relpath(file_path, addon_dir)
         except Exception as e:
@@ -376,52 +392,79 @@ class MonitoringFileWatcher(QListWidget):
                 return True
         return False
 
-    def collect_hbat_files(self) -> List[str]:
-        """
-        Collect all .hbat files under the root path from allowed folders.
-        Uses os.scandir for a faster directory traversal.
-        """
-        collected_files = []
-
-        def scan_dir(path: Path):
+    @staticmethod
+    def _scan(root: str, allowed) -> Tuple[List[str], List[str]]:
+        """(.hbat files, folders to watch) under root, from allowed folders. No Qt: runs off the GUI thread."""
+        files, folders = [], []
+        stack = [root]
+        while stack:
             try:
-                with os.scandir(path) as it:
+                with os.scandir(stack.pop()) as it:
                     for entry in it:
-                        entry_path = Path(entry.path)
-                        dir_str = str(entry_path)
                         if entry.is_dir(follow_symlinks=False):
-                            if self.is_file_in_allowed_folder(dir_str):
-                                self.add_directory_watch(dir_str)
-                            scan_dir(entry_path)
-                        elif entry.is_file() and entry.name.lower().endswith('.hbat') and self.is_file_in_allowed_folder(dir_str):
-                            collected_files.append(os.path.normpath(dir_str))
-            except OSError as e:
+                            if allowed(entry.path):
+                                folders.append(os.path.normpath(entry.path))
+                            stack.append(entry.path)
+                        elif entry.name.lower().endswith('.hbat') and entry.is_file() and allowed(entry.path):
+                            files.append(os.path.normpath(entry.path))
+            except OSError:
                 pass
+        return files, folders
 
-        scan_dir(self.root_path)
-        return collected_files
+    def collect_hbat_files(self) -> List[str]:
+        """Scan now, on this thread, and apply the result; returns the .hbat files found."""
+        files, folders = self._scan(str(self.root_path), self._allowed_check())
+        self._apply_scan((files, folders))
+        return files
 
     def update_file_list(self):
+        """Rescan the addon on a worker thread; the list updates when it finishes.
+
+        A large addon has thousands of folders and the scan takes seconds, which used to
+        freeze the editor while it opened and on every folder change.
         """
-        Update the list of file widgets based on current .hbat files in allowed folders of the project.
-        """
+        if self._scan_thread is not None and self._scan_thread.is_alive():
+            self._rescan_pending = True
+            return
+        self._rescan_pending = False
+        root, allowed = str(self.root_path), self._allowed_check()
+        # The worker only fills a list; a timer owned by this widget applies it on the GUI
+        # thread, so nothing crosses threads through Qt and a destroyed list is never touched.
+        box = []
+        self._scan_thread = threading.Thread(
+            target=lambda: box.append(MonitoringFileWatcher._scan(root, allowed)), daemon=True)
+        self._scan_box = box
+        self._scan_thread.start()
+        self._scan_poll.start()
+
+    def _poll_scan(self):
+        if self._scan_box:
+            self._scan_poll.stop()
+            self._apply_scan(self._scan_box.pop())
+
+    def wait_for_scan(self, timeout: float = 30.0):
+        """Block until a running scan has been applied (tests and the scripted entry points)."""
+        if self._scan_thread is not None:
+            self._scan_thread.join(timeout)
+        self._poll_scan()
+
+    def _apply_scan(self, result):
+        files, folders = result
+        for folder in folders:
+            self.add_directory_watch(folder)
         current_files = set(self.file_widgets.keys())
-        found_files = set(self.collect_hbat_files())
-
-        new_files = found_files - current_files
-        removed_files = current_files - found_files
-
-        for path in new_files:
+        found_files = set(files)
+        for path in found_files - current_files:
             self.add_file_widget(path)
-        for path in removed_files:
-            self.remove_file_widget(path)
+        for path in current_files - found_files:
+            if not os.path.isfile(path):  # a file tracked after the scan started is kept
+                self.remove_file_widget(path)
         for path in found_files & current_files:
             self.update_reference(path)
-
-        # Add new directories from found files if not already watched.
         for file_path in found_files:
-            directory = os.path.dirname(file_path)
-            self.add_directory_watch(directory)
+            self.add_directory_watch(os.path.dirname(file_path))
+        if self._rescan_pending:
+            self.update_file_list()
 
     def track_new_file(self, file_path: str) -> bool:
         """

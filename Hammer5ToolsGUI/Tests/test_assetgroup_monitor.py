@@ -209,6 +209,7 @@ def test_remove_file_widget(qapp, fake_addon_dir):
 
     watcher = MonitoringFileWatcher(fake_addon_dir)
     try:
+        watcher.wait_for_scan()  # the opening scan runs on a worker thread
         norm_path = os.path.normpath(hbat_path)
         assert norm_path in watcher.file_widgets
 
