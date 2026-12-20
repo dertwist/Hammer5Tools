@@ -21,9 +21,6 @@ with open(os.path.join(cur_dir, 'version.json'), encoding='utf-8') as version_fi
 gui_python_root = os.path.join(cur_dir, 'Hammer5ToolsGUI')
 gui_root = os.path.join(gui_python_root, 'gui')
 core_csharp_root = os.path.join(cur_dir, 'Hammer5ToolsCore')
-external_root = os.path.join(core_csharp_root, 'external')
-external = f"--add-data={external_root};external"
-print(f"External path: {external}")
 
 
 def print_elapsed_time(stage_name: str, start_time: float) -> None:
@@ -246,7 +243,6 @@ def build_app_pyinstaller(fast=False, channel='stable') -> None:
     ]
 
     ue_scripts_dir = os.path.join(gui_root, 'tools', 'ue_scripts')
-    bspsrc_dir = os.path.join(gui_root, 'tools', 'bspsrc')
 
     pyinstaller_dist = os.path.join(pyinstaller_root, 'dist')
     pyinstaller_work = os.path.join(pyinstaller_root, 'work')
@@ -350,12 +346,16 @@ def build_app_pyinstaller(fast=False, channel='stable') -> None:
         '--exclude-module=PySide6.Qt3DExtras',
         '--exclude-module=PySide6.Qt3DInput',
         '--exclude-module=PySide6.Qt3DLogic',
-        external,
+        '--exclude-module=PySide6.QtTest',
+        # Nothing uses Tk or AVIF images; together about 17 MB.
+        '--exclude-module=tkinter',
+        '--exclude-module=_tkinter',
+        '--exclude-module=PIL.AvifImagePlugin',
+        '--exclude-module=PIL._avif',
         *[
             f'--add-binary={path};smartprop_native'
             for path in smartprop_native_dlls
         ],
-        f'--add-data={bspsrc_dir};tools/bspsrc' if os.path.exists(bspsrc_dir) else '',
         f'--add-data={ue_scripts_dir};tools/ue_scripts' if os.path.exists(ue_scripts_dir) else '',
         os.path.join(gui_root, 'main.py')
     ]
@@ -377,6 +377,34 @@ def build_app_pyinstaller(fast=False, channel='stable') -> None:
         else python_roots
     )
     subprocess.run(pyinstaller_cmd, check=True, env=build_environment)
+    prune_bundle(os.path.join(pyinstaller_dist, 'Hammer5ToolsGUI', 'runtime'))
+
+
+# Shipped by PySide6's hook but never used. The qpdf image plugin and the virtual keyboard
+# input plugin are the only users of Qt6Pdf and of the whole Qt Quick/QML stack (~20 MB).
+PRUNE_FILES = (
+    'PySide6/plugins/imageformats/qpdf.dll',
+    'PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll',
+    'PySide6/Qt6Pdf.dll', 'PySide6/Qt6VirtualKeyboard.dll', 'PySide6/Qt6Quick.dll',
+    'PySide6/Qt6Qml.dll', 'PySide6/Qt6QmlMeta.dll', 'PySide6/Qt6QmlModels.dll',
+    'PySide6/Qt6QmlWorkerScript.dll', 'PySide6/Qt6Test.dll',
+)
+PRUNE_DIRS = ('PySide6/translations',)  # the app is English only
+PRUNE_EXTENSIONS = ('.psd', '.xcf')  # design sources in gui/assets; Qt cannot load them
+
+
+def prune_bundle(runtime_dir: str) -> None:
+    """Delete files the app never loads from the PyInstaller runtime folder."""
+    for rel in PRUNE_FILES:
+        path = os.path.join(runtime_dir, rel)
+        if os.path.isfile(path):
+            os.remove(path)
+    for rel in PRUNE_DIRS:
+        shutil.rmtree(os.path.join(runtime_dir, rel), ignore_errors=True)
+    for root, _, files in os.walk(runtime_dir):
+        for name in files:
+            if name.lower().endswith(PRUNE_EXTENSIONS):
+                os.remove(os.path.join(root, name))
 
 
 def stage_three_root_bundle(pyi_output: str, bundle_root: str) -> None:
