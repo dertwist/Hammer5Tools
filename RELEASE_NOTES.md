@@ -1,10 +1,8 @@
-### SoundEvent Editor
-* Preview timeline
+### Performance
+* AssetGroup Maker opens several times faster
+* SoundEvent and SmartProp editors open faster
+* Dragging SmartProp gizmos is about 4x smoother
+* Models and textures load faster in 3D viewports
 
-<img width="1415" height="883" alt="Soundevent timeline preview" src="https://github.com/user-attachments/assets/18bd7a40-d58a-481d-8996-2e7d6d81279a"/>
-
-### Interface
-* Compact title bar with the tabs in the top row
-
-### Core
-* Updated to .NET 11
+### Installer
+* About 80 MB smaller
