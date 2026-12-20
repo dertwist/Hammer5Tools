@@ -33,13 +33,11 @@ internal static class SmartPropBendDeformerEvaluator
     private const float Epsilon = 1e-4f;
 
     public static IReadOnlyList<EvaluatedSmartPropModel> ApplyBendDeformers(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        if (JsonNode.Parse(json) is not JsonObject root)
-            return models;
 
         var deformers = new List<DeformerInfo>();
         var modelNodes = new Dictionary<int, JsonObject>();
@@ -47,7 +45,6 @@ internal static class SmartPropBendDeformerEvaluator
         if (deformers.Count == 0)
             return models;
 
-        var nestedDocuments = nestedDocumentsJson is null ? null : JsonNode.Parse(nestedDocumentsJson) as JsonObject;
         var context = SmartPropWidgetEvaluator.CreateContext(root);
         var corrected = models.ToList();
 

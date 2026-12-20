@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Hammer5Tools.Core.Format.SmartProps.Evaluation;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -27,10 +28,13 @@ public static class SmartPropEvaluator
 
         try
         {
-            var root = SmartPropJsonConverter.Convert(json);
-            var result = Evaluate(root, null, options);
-            var withWidgets = result with { Widgets = SmartPropWidgetEvaluator.EvaluateJson(json, null, options) };
-            return withWidgets with { Models = ApplyCorrectionPasses(json, null, withWidgets.Models, options) };
+            // Parsed once: the widget and correction passes all read this tree and never modify it.
+            var tree = JsonNode.Parse(json);
+            var result = Evaluate(SmartPropJsonConverter.Convert(tree), null, options);
+            if (tree is not JsonObject root)
+                return result with { Widgets = [] };
+            var withWidgets = result with { Widgets = SmartPropWidgetEvaluator.EvaluateJson(root, null, options) };
+            return withWidgets with { Models = ApplyCorrectionPasses(root, null, withWidgets.Models, options) };
         }
         catch (JsonException exception)
         {
@@ -63,14 +67,18 @@ public static class SmartPropEvaluator
         try
         {
             var nestedDocuments = ReadNestedDocuments(nestedDocumentsJson);
+            var tree = JsonNode.Parse(json);
             var result = Evaluate(
-                SmartPropJsonConverter.Convert(json),
+                SmartPropJsonConverter.Convert(tree),
                 path => nestedDocuments.GetValueOrDefault(NormalizeResourcePath(path)),
                 options);
-            var withWidgets = result with { Widgets = SmartPropWidgetEvaluator.EvaluateJson(json, nestedDocumentsJson, options) };
+            if (tree is not JsonObject root)
+                return result with { Widgets = [] };
+            var nestedTree = JsonNode.Parse(nestedDocumentsJson) as JsonObject;
+            var withWidgets = result with { Widgets = SmartPropWidgetEvaluator.EvaluateJson(root, nestedTree, options) };
             return withWidgets with
             {
-                Models = ApplyCorrectionPasses(json, nestedDocumentsJson, withWidgets.Models, options),
+                Models = ApplyCorrectionPasses(root, nestedTree, withWidgets.Models, options),
             };
         }
         catch (JsonException exception)
@@ -166,20 +174,20 @@ public static class SmartPropEvaluator
     /// pass-throughs — see each pass's own remarks for what it fixes and why.
     /// </summary>
     private static IReadOnlyList<EvaluatedSmartPropModel> ApplyCorrectionPasses(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        models = SmartPropBendDeformerEvaluator.ApplyBendDeformers(json, nestedDocumentsJson, models, options);
-        models = SmartPropMidpointDeformerEvaluator.ApplyMidpointDeformers(json, nestedDocumentsJson, models, options);
-        models = SmartPropLayout2DGridEvaluator.ApplyGrids(json, nestedDocumentsJson, models, options);
-        models = SmartPropFitOnLineEvaluator.ApplyFitOnLine(json, nestedDocumentsJson, models, options);
-        models = SmartPropPlaceInSphereEvaluator.ApplyPlaceInSphere(json, nestedDocumentsJson, models, options);
-        models = SmartPropPlaceMultipleEvaluator.ApplyPlaceMultiple(json, nestedDocumentsJson, models, options);
+        models = SmartPropBendDeformerEvaluator.ApplyBendDeformers(root, nestedDocuments, models, options);
+        models = SmartPropMidpointDeformerEvaluator.ApplyMidpointDeformers(root, nestedDocuments, models, options);
+        models = SmartPropLayout2DGridEvaluator.ApplyGrids(root, nestedDocuments, models, options);
+        models = SmartPropFitOnLineEvaluator.ApplyFitOnLine(root, nestedDocuments, models, options);
+        models = SmartPropPlaceInSphereEvaluator.ApplyPlaceInSphere(root, nestedDocuments, models, options);
+        models = SmartPropPlaceMultipleEvaluator.ApplyPlaceMultiple(root, nestedDocuments, models, options);
         // Last: the material pass reads placements back by element id, and the multiplicity
         // passes above are what create the cloned ids it has to resolve.
-        models = SmartPropMaterialEvaluator.ApplyMaterialOperations(json, models, options);
+        models = SmartPropMaterialEvaluator.ApplyMaterialOperations(root, models, options);
         return models;
     }
 

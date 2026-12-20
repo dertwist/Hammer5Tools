@@ -25,19 +25,16 @@ internal static class SmartPropPlaceInSphereEvaluator
     private const string ProbeModel = "__hammer5tools_sphere_probe__.vmdl";
 
     public static IReadOnlyList<EvaluatedSmartPropModel> ApplyPlaceInSphere(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        if (JsonNode.Parse(json) is not JsonObject root)
-            return models;
 
         var spheres = SmartPropWidgetEvaluator.CollectElementsWithDescendants(root, "PlaceInSphere");
         if (spheres.Count == 0)
             return models;
 
-        var nestedDocuments = nestedDocumentsJson is null ? null : JsonNode.Parse(nestedDocumentsJson) as JsonObject;
         var context = SmartPropWidgetEvaluator.CreateContext(root);
         var corrected = models.ToList();
 

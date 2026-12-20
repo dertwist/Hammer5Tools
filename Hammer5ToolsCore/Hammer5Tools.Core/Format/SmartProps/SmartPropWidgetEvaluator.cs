@@ -14,17 +14,10 @@ internal static class SmartPropWidgetEvaluator
     private const string ProbeModel = "__hammer5tools_widget_probe__.vmdl";
 
     public static IReadOnlyList<EvaluatedSmartPropWidget> EvaluateJson(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         SmartPropEvaluationOptions options)
     {
-        var root = JsonNode.Parse(json) as JsonObject;
-        if (root is null)
-            return [];
-
-        var nestedDocuments = nestedDocumentsJson is null
-            ? null
-            : JsonNode.Parse(nestedDocumentsJson) as JsonObject;
         var probes = new List<WidgetProbe>();
         CollectProbes(root, [], probes, null, CreateContext(root));
         if (nestedDocuments is not null)

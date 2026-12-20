@@ -39,13 +39,11 @@ internal static class SmartPropFitOnLineEvaluator
     private const int MaxPieces = 256;
 
     public static IReadOnlyList<EvaluatedSmartPropModel> ApplyFitOnLine(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        if (JsonNode.Parse(json) is not JsonObject root)
-            return models;
 
         var context = SmartPropWidgetEvaluator.CreateContext(root);
         var lines = new List<FitOnLineInfo>();
@@ -54,7 +52,6 @@ internal static class SmartPropFitOnLineEvaluator
         if (lines.Count == 0)
             return models;
 
-        var nestedDocuments = nestedDocumentsJson is null ? null : JsonNode.Parse(nestedDocumentsJson) as JsonObject;
         var corrected = models.ToList();
 
         foreach (var line in lines.OrderByDescending(line => line.Depth))

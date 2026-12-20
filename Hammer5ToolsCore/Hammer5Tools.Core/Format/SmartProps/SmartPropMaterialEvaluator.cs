@@ -24,11 +24,11 @@ namespace Hammer5Tools.Core.Format.SmartProps;
 internal static class SmartPropMaterialEvaluator
 {
     public static IReadOnlyList<EvaluatedSmartPropModel> ApplyMaterialOperations(
-        string json,
+        JsonObject root,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        if (models.Count == 0 || JsonNode.Parse(json) is not JsonObject root)
+        if (models.Count == 0)
             return models;
 
         var context = SmartPropWidgetEvaluator.CreateContext(root);

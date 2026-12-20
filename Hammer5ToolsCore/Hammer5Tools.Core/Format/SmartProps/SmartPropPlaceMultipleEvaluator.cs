@@ -26,19 +26,16 @@ internal static class SmartPropPlaceMultipleEvaluator
 {
 
     public static IReadOnlyList<EvaluatedSmartPropModel> ApplyPlaceMultiple(
-        string json,
-        string? nestedDocumentsJson,
+        JsonObject root,
+        JsonObject? nestedDocuments,
         IReadOnlyList<EvaluatedSmartPropModel> models,
         SmartPropEvaluationOptions options)
     {
-        if (JsonNode.Parse(json) is not JsonObject root)
-            return models;
 
         var elements = SmartPropWidgetEvaluator.CollectElementsWithDescendants(root, "PlaceMultiple");
         if (elements.Count == 0)
             return models;
 
-        var nestedDocuments = nestedDocumentsJson is null ? null : JsonNode.Parse(nestedDocumentsJson) as JsonObject;
         var resolver = nestedDocuments is null ? null : SmartPropWidgetEvaluator.CreateNestedResolver(nestedDocuments);
         var context = SmartPropWidgetEvaluator.CreateContext(root);
         var corrected = models.ToList();
